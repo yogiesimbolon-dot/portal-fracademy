@@ -1840,7 +1840,7 @@ function TabPendapatanMandor({ data, selectedYears }) {
         jabatanStartIdx + JABATAN_PER_PAGE
     );
 
-    const rotateXLabels = chart_data.length > 8;
+    const rotateXLabels = chart_data.length > 5;
     const rotateJabatanLabels = paginatedJabatanChartData.length > 5;
 
     // Skala sumbu Y kelipatan 1.000.000 dengan ruang ekstra +1.000.000 di atas nilai maksimum
@@ -2099,34 +2099,31 @@ function TabPendapatanMandor({ data, selectedYears }) {
                         Belum ada data rata-rata pendapatan per kebun pada filter yang dipilih.
                     </div>
                 ) : (
-                    <div className="overflow-x-auto pb-2 flex-1">
-                        <div
-                            className="h-[440px] w-full pt-2"
-                            style={{ minWidth: `${Math.max(520, chart_data.length * 72)}px` }}
-                        >
+                    <div className="w-full flex-1 pt-2">
+                        <div className="h-[440px] w-full">
                             <ResponsiveContainer width="100%" height="100%">
                                 <BarChart
                                     data={chart_data}
-                                    margin={{ top: 16, right: 24, left: 16, bottom: rotateXLabels ? 42 : 16 }}
+                                    margin={{ top: 12, right: 12, left: 4, bottom: rotateXLabels ? 44 : 16 }}
                                 >
                                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                                 <XAxis
                                     dataKey="name"
                                     stroke="#64748b"
-                                    fontSize={11}
+                                    fontSize={10}
                                     fontWeight={600}
                                     tickLine={false}
                                     interval={0}
-                                    angle={rotateXLabels ? -25 : 0}
+                                    angle={rotateXLabels ? -35 : 0}
                                     textAnchor={rotateXLabels ? 'end' : 'middle'}
-                                    height={rotateXLabels ? 65 : 30}
+                                    height={rotateXLabels ? 70 : 30}
                                 />
                                 <YAxis
                                     stroke="#64748b"
-                                    fontSize={11}
+                                    fontSize={10}
                                     tickLine={false}
                                     axisLine={false}
-                                    width={88}
+                                    width={78}
                                     domain={[0, kebunYMax]}
                                     ticks={kebunYTicks}
                                     tickFormatter={formatFullRupiahTick}
@@ -2167,8 +2164,8 @@ function TabPendapatanMandor({ data, selectedYears }) {
                                     dataKey="avg_upah"
                                     name="Rata-Rata Pendapatan (Upah Kerja)"
                                     fill="#0f766e"
-                                    radius={[6, 6, 0, 0]}
-                                    maxBarSize={48}
+                                    radius={[5, 5, 0, 0]}
+                                    maxBarSize={32}
                                 />
                                 </BarChart>
                             </ResponsiveContainer>
