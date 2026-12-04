@@ -160,6 +160,16 @@ class MonitoringMandorController extends Controller
         // -------------------------------------------------------------
         $tab6 = $this->aggregatePerJabatan($selectedYears, $activeRegionFilter);
 
+        // -------------------------------------------------------------
+        // TAB 7: Pendapatan Mandor (Rata-rata Upah Kerja Exist per Jabatan & per Kebun)
+        // -------------------------------------------------------------
+        $tab7 = $this->aggregatePendapatanMandor($selectedYears, $activeRegionFilter);
+
+        // -------------------------------------------------------------
+        // TAB 8: Competency Mapping (Scatter Plot Teknis vs Non Teknis Mandor Aktif)
+        // -------------------------------------------------------------
+        $tab8 = $this->aggregateCompetencyMapping($selectedYears, $activeRegionFilter);
+
         return response()->json([
             'success' => true,
             'meta' => [
@@ -182,6 +192,8 @@ class MonitoringMandorController extends Controller
             'tab4' => $tab4,
             'tab5' => $tab5,
             'tab6' => $tab6,
+            'tab7' => $tab7,
+            'tab8' => $tab8,
         ]);
     }
 
@@ -1004,6 +1016,261 @@ class MonitoringMandorController extends Controller
                 'empty_count' => $emptyCurrentCount,
                 'avg_upah' => $overallCurrentAvg && $overallCurrentAvg->avg_upah !== null ? round((float)$overallCurrentAvg->avg_upah) : null,
             ],
+        ];
+    }
+
+    /**
+     * Tab 7: Pendapatan Mandor (Mandor Exist & Resign dengan upah_kerja > 0)
+     * 1. Matriks rata-rata pendapatan per jabatan_saat_ini di setiap kebun (penempatan)
+     * 2. Rata-rata pendapatan per kebun (penempatan) untuk diagram batang
+     * 3. Perbandingan rata-rata pendapatan per jabatan_saat_ini antar wilayah_kerja
+     */
+    private function aggregatePendapatanMandor(array $years, array $regions = [])
+    {
+        $baseQuery = $this->filteredMandorQuery($regions, $years)
+            ->whereNotNull('penempatan')
+            ->whereRaw("TRIM(penempatan) != ''")
+            ->whereNotNull('upah_kerja')
+            ->where('upah_kerja', '>', 0);
+
+        // 1. Rata-rata pendapatan per kebun (penempatan)
+        $kebunStats = (clone $baseQuery)
+            ->selectRaw("TRIM(penempatan) as kebun_name, AVG(upah_kerja) as avg_upah, MIN(upah_kerja) as min_upah, MAX(upah_kerja) as max_upah, COUNT(*) as total_count")
+            ->groupBy(DB::raw("TRIM(penempatan)"))
+            ->orderBy('kebun_name', 'asc')
+            ->get();
+
+        $kebunList = $kebunStats->pluck('kebun_name')->values()->all();
+        $kebunAvgMap = [];
+        $chartData = [];
+
+        foreach ($kebunStats as $ks) {
+            $avgVal = $ks->avg_upah !== null ? round((float) $ks->avg_upah) : null;
+            $kebunAvgMap[$ks->kebun_name] = [
+                'avg_upah' => $avgVal,
+                'count' => (int) $ks->total_count,
+            ];
+            $chartData[] = [
+                'name' => $ks->kebun_name,
+                'avg_upah' => $avgVal ?? 0,
+                'min_upah' => $ks->min_upah !== null ? round((float) $ks->min_upah) : 0,
+                'max_upah' => $ks->max_upah !== null ? round((float) $ks->max_upah) : 0,
+                'count' => (int) $ks->total_count,
+            ];
+        }
+
+        // 2. Rata-rata pendapatan per jabatan_saat_ini di setiap kebun
+        $cellRecords = (clone $baseQuery)
+            ->whereNotNull('jabatan_saat_ini')
+            ->whereRaw("TRIM(jabatan_saat_ini) != ''")
+            ->selectRaw("TRIM(penempatan) as kebun_name, UPPER(TRIM(jabatan_saat_ini)) as jabatan_name, AVG(upah_kerja) as avg_upah, COUNT(*) as total_count")
+            ->groupBy(DB::raw("TRIM(penempatan)"), DB::raw("UPPER(TRIM(jabatan_saat_ini))"))
+            ->get();
+
+        $jabatanStats = (clone $baseQuery)
+            ->whereNotNull('jabatan_saat_ini')
+            ->whereRaw("TRIM(jabatan_saat_ini) != ''")
+            ->selectRaw("UPPER(TRIM(jabatan_saat_ini)) as jabatan_name, AVG(upah_kerja) as avg_upah, COUNT(*) as total_count")
+            ->groupBy(DB::raw("UPPER(TRIM(jabatan_saat_ini))"))
+            ->orderByDesc('total_count')
+            ->orderBy('jabatan_name', 'asc')
+            ->get();
+
+        $jabatanList = $jabatanStats->pluck('jabatan_name')->values()->all();
+
+        $cellLookup = [];
+        foreach ($cellRecords as $cr) {
+            $cellLookup[$cr->kebun_name][$cr->jabatan_name] = [
+                'avg_upah' => $cr->avg_upah !== null ? round((float) $cr->avg_upah) : null,
+                'count' => (int) $cr->total_count,
+            ];
+        }
+
+        $matrix = [];
+        foreach ($kebunList as $kebun) {
+            $jabatanCells = [];
+            foreach ($jabatanList as $jab) {
+                $jabatanCells[$jab] = $cellLookup[$kebun][$jab] ?? ['avg_upah' => null, 'count' => 0];
+            }
+
+            $matrix[] = [
+                'kebun' => $kebun,
+                'jabatan' => $jabatanCells,
+                'avg_upah' => $kebunAvgMap[$kebun]['avg_upah'] ?? null,
+                'count' => $kebunAvgMap[$kebun]['count'] ?? 0,
+            ];
+        }
+
+        $jabatanTotals = [];
+        foreach ($jabatanStats as $js) {
+            $jabatanTotals[$js->jabatan_name] = [
+                'avg_upah' => $js->avg_upah !== null ? round((float) $js->avg_upah) : null,
+                'count' => (int) $js->total_count,
+            ];
+        }
+
+        $overallStats = (clone $baseQuery)
+            ->selectRaw("AVG(upah_kerja) as avg_upah, COUNT(*) as total_count")
+            ->first();
+
+        $emptyJabatanCount = (clone $baseQuery)
+            ->where(function ($q) {
+                $q->whereNull('jabatan_saat_ini')
+                    ->orWhereRaw("TRIM(jabatan_saat_ini) = ''");
+            })
+            ->count();
+
+        // 3. Perbandingan rata-rata pendapatan per jabatan_saat_ini antar wilayah_kerja
+        $hasWilayahKerja = Schema::hasColumn('mandor', 'wilayah_kerja');
+        $wilayahJabatanRecords = $hasWilayahKerja
+            ? (clone $baseQuery)
+                ->whereNotNull('jabatan_saat_ini')
+                ->whereRaw("TRIM(jabatan_saat_ini) != ''")
+                ->whereNotNull('wilayah_kerja')
+                ->whereRaw("TRIM(wilayah_kerja) != ''")
+                ->selectRaw("UPPER(TRIM(jabatan_saat_ini)) as jabatan_name, TRIM(wilayah_kerja) as wilayah_kerja_name, AVG(upah_kerja) as avg_upah, COUNT(*) as total_count")
+                ->groupBy(DB::raw("UPPER(TRIM(jabatan_saat_ini))"), DB::raw("TRIM(wilayah_kerja)"))
+                ->get()
+            : collect();
+
+        $wilayahKerjaList = $wilayahJabatanRecords
+            ->pluck('wilayah_kerja_name')
+            ->unique()
+            ->sort(SORT_NATURAL | SORT_FLAG_CASE)
+            ->values()
+            ->all();
+
+        $wilayahOverallRecords = $hasWilayahKerja
+            ? (clone $baseQuery)
+                ->whereNotNull('wilayah_kerja')
+                ->whereRaw("TRIM(wilayah_kerja) != ''")
+                ->selectRaw("TRIM(wilayah_kerja) as wilayah_kerja_name, AVG(upah_kerja) as avg_upah, COUNT(*) as total_count")
+                ->groupBy(DB::raw("TRIM(wilayah_kerja)"))
+                ->get()
+                ->keyBy('wilayah_kerja_name')
+            : collect();
+
+        $wkLookup = [];
+        foreach ($wilayahJabatanRecords as $wr) {
+            $wkLookup[$wr->jabatan_name][$wr->wilayah_kerja_name] = [
+                'avg_upah' => $wr->avg_upah !== null ? round((float) $wr->avg_upah) : 0,
+                'count' => (int) $wr->total_count,
+            ];
+        }
+
+        $wilayahKerjaMatrix = [];
+        foreach ($wilayahKerjaList as $wk) {
+            $jabatanCells = [];
+            foreach ($jabatanList as $jab) {
+                $jabatanCells[$jab] = $wkLookup[$jab][$wk] ?? ['avg_upah' => null, 'count' => 0];
+            }
+            $wkOverall = $wilayahOverallRecords->get($wk);
+            $wilayahKerjaMatrix[] = [
+                'wilayah_kerja' => $wk,
+                'jabatan' => $jabatanCells,
+                'avg_upah' => $wkOverall && $wkOverall->avg_upah !== null ? round((float) $wkOverall->avg_upah) : null,
+                'count' => (int) ($wkOverall->total_count ?? 0),
+            ];
+        }
+
+        $jabatanWilayahChartData = [];
+        foreach ($jabatanList as $jab) {
+            if (! isset($wkLookup[$jab])) {
+                continue;
+            }
+            $row = [
+                'jabatan' => $jab,
+                'counts' => [],
+            ];
+            foreach ($wilayahKerjaList as $wk) {
+                if (isset($wkLookup[$jab][$wk])) {
+                    $row[$wk] = $wkLookup[$jab][$wk]['avg_upah'];
+                    $row['counts'][$wk] = $wkLookup[$jab][$wk]['count'];
+                }
+            }
+            $jabatanWilayahChartData[] = $row;
+        }
+
+        return [
+            'kebun_list' => $kebunList,
+            'jabatan_list' => $jabatanList,
+            'matrix' => $matrix,
+            'wilayah_kerja_matrix' => $wilayahKerjaMatrix,
+            'jabatan_totals' => $jabatanTotals,
+            'overall' => [
+                'avg_upah' => $overallStats && $overallStats->avg_upah !== null ? round((float) $overallStats->avg_upah) : null,
+                'count' => (int) ($overallStats->total_count ?? 0),
+            ],
+            'empty_jabatan_count' => $emptyJabatanCount,
+            'chart_data' => $chartData,
+            'wilayah_kerja_list' => $wilayahKerjaList,
+            'jabatan_wilayah_chart_data' => $jabatanWilayahChartData,
+        ];
+    }
+
+    /**
+     * Tab 8: Competency Mapping (Khusus Mandor Aktif / Exist dengan skor Teknis & Non Teknis)
+     */
+    private function aggregateCompetencyMapping(array $years, array $regions = [])
+    {
+        $hasCompetencyCols = Schema::hasColumn('mandor', 'teknis') && Schema::hasColumn('mandor', 'non_teknis');
+        if (! $hasCompetencyCols) {
+            return [
+                'points' => [],
+                'total_exist' => 0,
+                'empty_count' => 0,
+                'threshold' => 2.5,
+            ];
+        }
+
+        $existQuery = $this->filteredMandorQuery($regions, $years)
+            ->whereRaw($this->isExistSql());
+
+        $totalExist = (clone $existQuery)->count();
+
+        $selectCols = [
+            'id',
+            'nama_lengkap',
+            'penempatan',
+            'jabatan',
+            'jabatan_saat_ini',
+            'teknis',
+            'non_teknis',
+            'angkatan',
+            'tahun_angkatan',
+        ];
+        if (Schema::hasColumn('mandor', 'wilayah_kerja')) {
+            $selectCols[] = 'wilayah_kerja';
+        }
+
+        $records = (clone $existQuery)
+            ->whereNotNull('teknis')
+            ->whereNotNull('non_teknis')
+            ->select($selectCols)
+            ->orderBy('nama_lengkap', 'asc')
+            ->get();
+
+        $points = $records->map(function ($r) {
+            return [
+                'id' => $r->id,
+                'nama_lengkap' => $r->nama_lengkap,
+                'penempatan' => $r->penempatan ?: '-',
+                'jabatan' => $r->jabatan_saat_ini ?: ($r->jabatan ?: '-'),
+                'wilayah_kerja' => $r->wilayah_kerja ?? '-',
+                'angkatan' => $r->angkatan ?: '-',
+                'tahun_angkatan' => $r->tahun_angkatan,
+                'teknis' => round((float) $r->teknis, 2),
+                'non_teknis' => round((float) $r->non_teknis, 2),
+            ];
+        })->values()->all();
+
+        $emptyCount = max(0, $totalExist - count($points));
+
+        return [
+            'points' => $points,
+            'total_exist' => $totalExist,
+            'empty_count' => $emptyCount,
+            'threshold' => 2.5,
         ];
     }
 }

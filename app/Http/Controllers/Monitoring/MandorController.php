@@ -36,6 +36,7 @@ class MandorController extends Controller
                     ->orWhere('asal_rekrut', 'like', "%{$search}%")
                     ->orWhere('wilayah', 'like', "%{$search}%")
                     ->orWhere('region', 'like', "%{$search}%")
+                    ->orWhere('wilayah_kerja', 'like', "%{$search}%")
                     ->orWhere('jabatan', 'like', "%{$search}%")
                     ->orWhere('jabatan_saat_ini', 'like', "%{$search}%")
                     ->orWhere('angkatan', 'like', "%{$search}%")
@@ -44,7 +45,7 @@ class MandorController extends Controller
             });
         }
 
-        foreach (['tahun_angkatan', 'angkatan', 'penempatan', 'status', 'asal_rekrut', 'wilayah', 'region', 'jabatan'] as $field) {
+        foreach (['tahun_angkatan', 'angkatan', 'penempatan', 'status', 'asal_rekrut', 'wilayah', 'region', 'wilayah_kerja', 'jabatan'] as $field) {
             if ($request->filled($field) && $request->input($field) !== 'all') {
                 $query->where($field, $request->input($field));
             }
@@ -70,7 +71,7 @@ class MandorController extends Controller
         // Sorting
         $sortBy = $request->input('sort_by', 'id');
         $sortDirection = $request->input('sort_direction', 'asc');
-        $allowedSort = ['id', 'no', 'nama_lengkap', 'usia', 'asal_rekrut', 'wilayah', 'region', 'penempatan', 'kebun_saat_ini', 'jabatan', 'jabatan_saat_ini', 'upah_kerja', 'hke', 'pendidikan', 'angkatan', 'tahun_angkatan', 'status', 'tanggal_resign', 'determinate', 'asal_kampus', 'created_at'];
+        $allowedSort = ['id', 'no', 'nama_lengkap', 'usia', 'asal_rekrut', 'wilayah', 'region', 'wilayah_kerja', 'penempatan', 'kebun_saat_ini', 'jabatan', 'jabatan_saat_ini', 'upah_kerja', 'hke', 'teknis', 'non_teknis', 'pendidikan', 'angkatan', 'tahun_angkatan', 'status', 'tanggal_resign', 'determinate', 'asal_kampus', 'created_at'];
 
         if (! in_array($sortBy, $allowedSort)) {
             $sortBy = 'id';
@@ -94,6 +95,7 @@ class MandorController extends Controller
             'asal_rekrut' => Mandor::whereNotNull('asal_rekrut')->where('asal_rekrut', '!=', '')->distinct()->orderBy('asal_rekrut')->pluck('asal_rekrut')->values(),
             'wilayah' => Mandor::whereNotNull('wilayah')->where('wilayah', '!=', '')->distinct()->orderBy('wilayah')->pluck('wilayah')->values(),
             'region' => Mandor::whereNotNull('region')->where('region', '!=', '')->distinct()->orderBy('region')->pluck('region')->values(),
+            'wilayah_kerja' => Mandor::whereNotNull('wilayah_kerja')->where('wilayah_kerja', '!=', '')->distinct()->orderBy('wilayah_kerja')->pluck('wilayah_kerja')->values(),
             'jabatan' => Mandor::whereNotNull('jabatan')->where('jabatan', '!=', '')->distinct()->orderBy('jabatan')->pluck('jabatan')->values(),
         ];
 
@@ -138,12 +140,15 @@ class MandorController extends Controller
             'asal_rekrut' => 'nullable|string|max:255',
             'wilayah' => 'nullable|string|max:100',
             'region' => 'nullable|string|max:100',
+            'wilayah_kerja' => 'nullable|string|max:100',
             'penempatan' => 'nullable|string|max:255',
             'kebun_saat_ini' => 'nullable|string|max:255',
             'jabatan' => 'nullable|string|max:255',
             'jabatan_saat_ini' => 'nullable|string|max:255',
             'upah_kerja' => 'nullable|numeric|min:0',
             'hke' => 'nullable|integer|min:0',
+            'teknis' => 'nullable|numeric|min:0',
+            'non_teknis' => 'nullable|numeric|min:0',
             'pendidikan' => 'nullable|string|max:255',
             'angkatan' => 'nullable|string|max:255',
             'tahun_angkatan' => 'nullable|integer|min:1990|max:2100',
@@ -156,17 +161,28 @@ class MandorController extends Controller
     }
 
     /**
-     * Store new Mandor record.
+     * Normalize numeric decimal and integer inputs in store/update payloads.
      */
-    public function store(Request $request)
+    private function normalizeNumericPayload(array $payload): array
     {
-        $payload = $request->all();
-        if (array_key_exists('upah_kerja', $payload)) {
-            $payload['upah_kerja'] = $this->parseCurrency($payload['upah_kerja']);
+        foreach (['upah_kerja', 'teknis', 'non_teknis'] as $field) {
+            if (array_key_exists($field, $payload)) {
+                $payload[$field] = $this->parseCurrency($payload[$field]);
+            }
         }
         if (array_key_exists('hke', $payload)) {
             $payload['hke'] = $this->parseInteger($payload['hke']);
         }
+
+        return $payload;
+    }
+
+    /**
+     * Store new Mandor record.
+     */
+    public function store(Request $request)
+    {
+        $payload = $this->normalizeNumericPayload($request->all());
 
         $validator = Validator::make($payload, $this->validationRules());
 
@@ -203,13 +219,7 @@ class MandorController extends Controller
     {
         $mandor = Mandor::findOrFail($id);
 
-        $payload = $request->all();
-        if (array_key_exists('upah_kerja', $payload)) {
-            $payload['upah_kerja'] = $this->parseCurrency($payload['upah_kerja']);
-        }
-        if (array_key_exists('hke', $payload)) {
-            $payload['hke'] = $this->parseInteger($payload['hke']);
-        }
+        $payload = $this->normalizeNumericPayload($request->all());
 
         $validator = Validator::make($payload, $this->validationRules());
 
@@ -278,12 +288,15 @@ class MandorController extends Controller
             'ASAL REKRUT',
             'WILAYAH',
             'REGION',
+            'WILAYAH KERJA',
             'PENEMPATAN',
             'KEBUN SAAT INI',
             'JABATAN',
             'JABATAN SAAT INI',
             'UPAH KERJA',
             'HKE',
+            'TEKNIS',
+            'NON TEKNIS',
             'PENDIDIKAN',
             'ANGKATAN',
             'TAHUN ANGKATAN',
@@ -311,12 +324,15 @@ class MandorController extends Controller
                 'Medan',
                 'SUMATERA',
                 'Riau',
+                'Wilayah I',
                 'Kebun Sei Rampah',
                 'Kebun Sei Rampah',
                 'Mandor Panen',
                 'Mandor Panen',
                 5000000,
                 25,
+                85.5,
+                82.0,
                 'SMA',
                 'Batch 1',
                 2024,
@@ -334,12 +350,15 @@ class MandorController extends Controller
                 'Pekanbaru',
                 'SUMATERA',
                 'Riau',
+                'Wilayah II',
                 'Kebun Tapung',
                 'Kebun Sei Galuh',
                 'Mandor Rawat',
                 'Asisten Lapangan',
                 6500000,
                 24,
+                78.5,
+                80.0,
                 'SMK',
                 'Batch 2',
                 2024,
@@ -377,12 +396,15 @@ class MandorController extends Controller
                 $item->asal_rekrut ?? '',
                 $item->wilayah ?? '',
                 $item->region ?? '',
+                $item->wilayah_kerja ?? '',
                 $item->penempatan ?? '',
                 $item->kebun_saat_ini ?? '',
                 $item->jabatan ?? '',
                 $item->jabatan_saat_ini ?? '',
                 $item->upah_kerja !== null ? (float) $item->upah_kerja : '',
                 $item->hke !== null ? (int) $item->hke : '',
+                $item->teknis !== null ? (float) $item->teknis : '',
+                $item->non_teknis !== null ? (float) $item->non_teknis : '',
                 $item->pendidikan ?? '',
                 $item->angkatan ?? '',
                 $item->tahun_angkatan ?? '',
@@ -471,12 +493,15 @@ class MandorController extends Controller
             'asal_rekrut_2' => ['asalrekrut2', 'asalrekrutmen2', 'asalrekrut2nd'],
             'wilayah' => ['wilayah', 'daerah', 'asaldaerah', 'wilayahrekrut', 'wilayahrekrutmen'],
             'region' => ['region', 'regional', 'regionpenempatan', 'regionsaatini'],
+            'wilayah_kerja' => ['wilayahkerja', 'areakerja', 'workarea'],
             'penempatan' => ['penempatan', 'lokasipenempatan', 'kebunpenempatan', 'unitpenempatan', 'kebun', 'unitkerja', 'ptpenempatan', 'pt'],
             'kebun_saat_ini' => ['kebunsaatini', 'kebunsekarang', 'penempatansaatini', 'lokasisaatini', 'unitkerjasaatini', 'currentkebun'],
             'jabatan' => ['jabatan', 'posisi', 'role', 'leveljabatan'],
             'jabatan_saat_ini' => ['jabatansaatini', 'jabatansekarang', 'posisisaatini', 'posisisekarang', 'currentjabatan', 'currentposition'],
             'upah_kerja' => ['upahkerja', 'upah', 'gaji', 'gajipokok', 'nominalupah', 'salary', 'wage'],
             'hke' => ['hke', 'harikerjaefektif', 'harikerja', 'jumlahhke', 'avghke'],
+            'teknis' => ['teknis', 'nilaiteknis', 'skorteknis', 'technical', 'kompetensiteknis'],
+            'non_teknis' => ['nonteknis', 'nilainonteknis', 'skornonteknis', 'nontechnical', 'kompetensinonteknis'],
             'pendidikan' => ['pendidikan', 'jenjangpendidikan', 'tingkatpendidikan', 'pendidikanterakhir'],
             'angkatan' => ['angkatan', 'batch', 'gelombang', 'pmt'],
             'tahun_angkatan' => ['tahunangkatan', 'tahun', 'thnangkatan', 'thn'],
@@ -573,6 +598,7 @@ class MandorController extends Controller
 
             $ttl = trim((string) ($row[$columnIndices['ttl'] ?? -1] ?? ''));
             $region = trim((string) ($row[$columnIndices['region'] ?? -1] ?? ''));
+            $wilayahKerja = trim((string) ($row[$columnIndices['wilayah_kerja'] ?? -1] ?? ''));
             $penempatan = trim((string) ($row[$columnIndices['penempatan'] ?? -1] ?? ''));
 
             // Lewati data mandor dengan penempatan PALM atau KANDIR sesuai request
@@ -593,6 +619,8 @@ class MandorController extends Controller
             $jabatanSaatIni = trim((string) ($row[$columnIndices['jabatan_saat_ini'] ?? -1] ?? ''));
             $upahKerja = $this->parseCurrency($row[$columnIndices['upah_kerja'] ?? -1] ?? null);
             $hke = $this->parseInteger($row[$columnIndices['hke'] ?? -1] ?? null);
+            $teknis = $this->parseCurrency($row[$columnIndices['teknis'] ?? -1] ?? null);
+            $nonTeknis = $this->parseCurrency($row[$columnIndices['non_teknis'] ?? -1] ?? null);
             $pendidikan = trim((string) ($row[$columnIndices['pendidikan'] ?? -1] ?? ''));
             $angkatan = trim((string) ($row[$columnIndices['angkatan'] ?? -1] ?? ''));
             $tahunAngkatan = $this->parseInteger($row[$columnIndices['tahun_angkatan'] ?? -1] ?? null);
@@ -615,12 +643,15 @@ class MandorController extends Controller
                 'asal_rekrut' => $asalRekrut ?: null,
                 'wilayah' => $wilayah ?: null,
                 'region' => $region ?: null,
+                'wilayah_kerja' => $wilayahKerja ?: null,
                 'penempatan' => $penempatan ?: null,
                 'kebun_saat_ini' => $kebunSaatIni ?: null,
                 'jabatan' => $jabatan ?: null,
                 'jabatan_saat_ini' => $jabatanSaatIni ?: null,
                 'upah_kerja' => $upahKerja,
                 'hke' => $hke,
+                'teknis' => $teknis,
+                'non_teknis' => $nonTeknis,
                 'pendidikan' => $pendidikan ?: null,
                 'angkatan' => $angkatan ?: null,
                 'tahun_angkatan' => $tahunAngkatan,

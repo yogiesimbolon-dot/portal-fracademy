@@ -9,7 +9,13 @@ import {
     Tooltip,
     Legend,
     ResponsiveContainer,
-    ComposedChart
+    ComposedChart,
+    ScatterChart,
+    Scatter,
+    ZAxis,
+    ReferenceArea,
+    ReferenceLine,
+    LabelList
 } from 'recharts';
 import {
     HardHat,
@@ -24,7 +30,12 @@ import {
     Building2,
     Layers,
     Award,
-    Briefcase
+    Briefcase,
+    Wallet,
+    ChevronLeft,
+    ChevronRight,
+    Target,
+    Search
 } from 'lucide-react';
 import ExcelFilterDropdown from './Components/ExcelFilterDropdown.jsx';
 
@@ -34,6 +45,8 @@ const TABS = [
     { id: 'pendidikan', label: 'Exist Vs Resign : Pendidikan', icon: GraduationCap },
     { id: 'daerah', label: 'Exist Vs Resign : Asal Daerah', icon: MapPin },
     { id: 'jabatan', label: 'Exist Vs Resign : Jabatan', icon: Briefcase },
+    { id: 'pendapatan', label: 'Pendapatan Mandor', icon: Wallet },
+    { id: 'competency', label: 'Competency Mapping', icon: Target },
     { id: 'usia', label: 'Demografi Usia', icon: Users },
 ];
 
@@ -434,6 +447,20 @@ export default function MonitoringMandorApp() {
                     {activeTab === 'jabatan' && (
                         <TabExistResignJabatan
                             data={data.tab6}
+                            selectedYears={selectedYears}
+                        />
+                    )}
+
+                    {activeTab === 'pendapatan' && (
+                        <TabPendapatanMandor
+                            data={data.tab7}
+                            selectedYears={selectedYears}
+                        />
+                    )}
+
+                    {activeTab === 'competency' && (
+                        <TabCompetencyMapping
+                            data={data.tab8}
                             selectedYears={selectedYears}
                         />
                     )}
@@ -1761,6 +1788,1090 @@ function TabExistResignJabatan({ data, selectedYears }) {
                     </>
                 )}
             </div>
+        </div>
+    );
+}
+
+// -----------------------------------------------------------------------------------------
+// TAB 7: Pendapatan Mandor (Rata-Rata Upah Kerja Exist per Jabatan Saat Ini & per Kebun)
+// -----------------------------------------------------------------------------------------
+const WILAYAH_KERJA_COLORS = [
+    '#f97316', // Orange
+    '#2563eb', // Blue
+    '#16a34a', // Green
+    '#9333ea', // Purple
+    '#e11d48', // Rose
+    '#0891b2', // Cyan
+    '#eab308', // Yellow
+    '#0f766e', // Teal
+];
+
+function TabPendapatanMandor({ data, selectedYears }) {
+    if (!data) return null;
+
+    const {
+        kebun_list = [],
+        jabatan_list = [],
+        matrix = [],
+        wilayah_kerja_matrix = [],
+        jabatan_totals = {},
+        overall = {},
+        empty_jabatan_count = 0,
+        chart_data = [],
+        wilayah_kerja_list = [],
+        jabatan_wilayah_chart_data = [],
+    } = data;
+
+    const yearSummaryLabel = selectedYears?.length ? selectedYears.join(', ') : '-';
+
+    const [jabatanPage, setJabatanPage] = useState(1);
+    const JABATAN_PER_PAGE = 8;
+
+    useEffect(() => {
+        setJabatanPage(1);
+    }, [jabatan_wilayah_chart_data]);
+
+    const totalJabatanItems = jabatan_wilayah_chart_data.length;
+    const totalJabatanPages = Math.max(1, Math.ceil(totalJabatanItems / JABATAN_PER_PAGE));
+    const safeJabatanPage = Math.min(jabatanPage, totalJabatanPages);
+    const jabatanStartIdx = (safeJabatanPage - 1) * JABATAN_PER_PAGE;
+    const paginatedJabatanChartData = jabatan_wilayah_chart_data.slice(
+        jabatanStartIdx,
+        jabatanStartIdx + JABATAN_PER_PAGE
+    );
+
+    const rotateXLabels = chart_data.length > 8;
+    const rotateJabatanLabels = paginatedJabatanChartData.length > 5;
+
+    // Skala sumbu Y kelipatan 1.000.000 dengan ruang ekstra +1.000.000 di atas nilai maksimum
+    const buildMillionAxis = (maxVal) => {
+        const step = 1_000_000;
+        const yMax = maxVal > 0
+            ? Math.ceil(maxVal / step) * step + step
+            : step * 5;
+        const ticks = [];
+        for (let v = 0; v <= yMax; v += step) {
+            ticks.push(v);
+        }
+        return { yMax, ticks };
+    };
+
+    const maxKebunAvg = chart_data.reduce((max, item) => Math.max(max, Number(item.avg_upah) || 0), 0);
+    const { yMax: kebunYMax, ticks: kebunYTicks } = buildMillionAxis(maxKebunAvg);
+
+    const maxWilayahAvg = jabatan_wilayah_chart_data.reduce((max, row) => {
+        let rowMax = max;
+        wilayah_kerja_list.forEach((wk) => {
+            rowMax = Math.max(rowMax, Number(row[wk]) || 0);
+        });
+        return rowMax;
+    }, 0);
+    const { yMax: wilayahYMax, ticks: wilayahYTicks } = buildMillionAxis(maxWilayahAvg);
+
+    const formatFullRupiahTick = (val) => {
+        const num = Number(val);
+        if (Number.isNaN(num)) return '0';
+        return new Intl.NumberFormat('id-ID').format(num);
+    };
+
+    return (
+        <div className="space-y-6">
+            {/* 1. TABEL RATA-RATA PENDAPATAN PER JABATAN DI SETIAP KEBUN */}
+            <div className="bg-white rounded-2xl border border-slate-100 shadow-xs overflow-hidden">
+                <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                        <div className="w-8 h-8 rounded-lg bg-teal-50 text-teal-700 flex items-center justify-center shrink-0 mt-0.5">
+                            <Wallet className="w-4 h-4" />
+                        </div>
+                        <div>
+                            <h2 className="text-base font-bold text-slate-800">
+                                Rata-Rata Pendapatan per Jabatan di Setiap Kebun
+                            </h2>
+                            <p className="text-xs text-slate-500">
+                                Rata-rata upah kerja Mandor (Exist &amp; Resign dengan upah &gt; 0) berdasarkan Jabatan Saat Ini untuk tahun angkatan {yearSummaryLabel}
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                        {empty_jabatan_count > 0 && (
+                            <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                {empty_jabatan_count} tanpa jabatan saat ini
+                            </span>
+                        )}
+                        <span className="px-3 py-1 rounded-full text-xs font-bold border border-teal-200 text-teal-800 bg-teal-50">
+                            {kebun_list.length} Kebun • {jabatan_list.length} Jabatan
+                        </span>
+                    </div>
+                </div>
+
+                {matrix.length === 0 || jabatan_list.length === 0 ? (
+                    <div className="py-12 px-6 text-center text-slate-400 text-xs">
+                        Belum ada data upah kerja dan jabatan saat ini untuk Mandor pada filter yang dipilih.
+                    </div>
+                ) : (
+                    <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
+                        <table className="w-full text-xs text-slate-700 border-collapse">
+                            <thead className="sticky top-0 z-20">
+                                <tr className="bg-[#0f766e] text-white font-bold">
+                                    <th className="sticky left-0 z-30 bg-[#0f766e] px-4 py-3 text-left border border-teal-800 min-w-[150px] shadow-xs">
+                                        Kebun (Penempatan)
+                                    </th>
+                                    {jabatan_list.map((jab) => (
+                                        <th
+                                            key={jab}
+                                            className="px-3 py-3 text-right border border-teal-800 min-w-[135px] whitespace-nowrap"
+                                        >
+                                            {jab}
+                                        </th>
+                                    ))}
+                                    <th className="px-4 py-3 text-right border border-teal-800 bg-[#115e59] min-w-[145px] whitespace-nowrap">
+                                        Rata-Rata Kebun
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                                {matrix.map((row) => (
+                                    <tr key={row.kebun} className="hover:bg-slate-50/80 transition-colors">
+                                        <td className="sticky left-0 z-10 bg-emerald-50/80 px-4 py-2.5 font-bold text-slate-800 border border-slate-200 whitespace-nowrap">
+                                            {row.kebun}
+                                        </td>
+                                        {jabatan_list.map((jab) => {
+                                            const cell = row.jabatan?.[jab];
+                                            const hasVal = cell && cell.avg_upah !== null && cell.count > 0;
+                                            return (
+                                                <td
+                                                    key={jab}
+                                                    className="px-3 py-2 text-right border border-slate-200 whitespace-nowrap tabular-nums"
+                                                >
+                                                    {hasVal ? (
+                                                        <div>
+                                                            <div className="font-semibold text-slate-800">
+                                                                {formatRupiah(cell.avg_upah)}
+                                                            </div>
+                                                            <div className="text-[10px] text-slate-400">
+                                                                {cell.count} mandor
+                                                            </div>
+                                                        </div>
+                                                    ) : (
+                                                        <span className="text-slate-300">-</span>
+                                                    )}
+                                                </td>
+                                            );
+                                        })}
+                                        <td className="px-4 py-2 text-right border border-slate-200 bg-teal-50/50 whitespace-nowrap tabular-nums">
+                                            {row.avg_upah !== null ? (
+                                                <div>
+                                                    <div className="font-bold text-teal-900">
+                                                        {formatRupiah(row.avg_upah)}
+                                                    </div>
+                                                    <div className="text-[10px] text-teal-700/70">
+                                                        {row.count} mandor
+                                                    </div>
+                                                </div>
+                                            ) : (
+                                                <span className="text-slate-300">-</span>
+                                            )}
+                                        </td>
+                                    </tr>
+                                ))}
+                                {wilayah_kerja_matrix.length > 0 && (
+                                    <>
+                                        <tr className="bg-orange-100/90 text-orange-950 font-bold text-[11px] uppercase tracking-wider">
+                                            <td
+                                                colSpan={jabatan_list.length + 2}
+                                                className="sticky left-0 z-10 px-4 py-2 border border-orange-200 bg-orange-100/90"
+                                            >
+                                                Rata-Rata Pendapatan Berdasarkan Wilayah Kerja
+                                            </td>
+                                        </tr>
+                                        {wilayah_kerja_matrix.map((wkRow) => (
+                                            <tr key={`wk-${wkRow.wilayah_kerja}`} className="bg-orange-50/50 hover:bg-orange-100/50 transition-colors">
+                                                <td className="sticky left-0 z-10 bg-orange-100 px-4 py-2.5 font-bold text-orange-950 border border-orange-200 whitespace-nowrap">
+                                                    {wkRow.wilayah_kerja}
+                                                </td>
+                                                {jabatan_list.map((jab) => {
+                                                    const cell = wkRow.jabatan?.[jab];
+                                                    const hasVal = cell && cell.avg_upah !== null && cell.count > 0;
+                                                    return (
+                                                        <td
+                                                            key={jab}
+                                                            className="px-3 py-2 text-right border border-orange-200/80 whitespace-nowrap tabular-nums"
+                                                        >
+                                                            {hasVal ? (
+                                                                <div>
+                                                                    <div className="font-semibold text-slate-800">
+                                                                        {formatRupiah(cell.avg_upah)}
+                                                                    </div>
+                                                                    <div className="text-[10px] text-orange-700/80">
+                                                                        {cell.count} mandor
+                                                                    </div>
+                                                                </div>
+                                                            ) : (
+                                                                <span className="text-slate-300">-</span>
+                                                            )}
+                                                        </td>
+                                                    );
+                                                })}
+                                                <td className="px-4 py-2 text-right border border-orange-200 bg-orange-100/80 whitespace-nowrap tabular-nums">
+                                                    {wkRow.avg_upah !== null ? (
+                                                        <div>
+                                                            <div className="font-bold text-orange-950">
+                                                                {formatRupiah(wkRow.avg_upah)}
+                                                            </div>
+                                                            <div className="text-[10px] text-orange-800/80">
+                                                                {wkRow.count} mandor
+                                                            </div>
+                                                        </div>
+                                                    ) : (
+                                                        <span className="text-slate-300">-</span>
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </>
+                                )}
+                                <tr className="bg-teal-100 font-extrabold text-teal-950 sticky bottom-0 z-20">
+                                    <td className="sticky left-0 z-30 bg-teal-100 px-4 py-2.5 text-left border border-slate-300 whitespace-nowrap">
+                                        Rata-Rata Keseluruhan
+                                    </td>
+                                    {jabatan_list.map((jab) => {
+                                        const tot = jabatan_totals?.[jab];
+                                        return (
+                                            <td
+                                                key={jab}
+                                                className="px-3 py-2.5 text-right border border-slate-300 whitespace-nowrap tabular-nums"
+                                            >
+                                                {tot && tot.avg_upah !== null ? (
+                                                    <div>
+                                                        <div>{formatRupiah(tot.avg_upah)}</div>
+                                                        <div className="text-[10px] font-semibold text-teal-800/80">
+                                                            {tot.count} mandor
+                                                        </div>
+                                                    </div>
+                                                ) : (
+                                                    '-'
+                                                )}
+                                            </td>
+                                        );
+                                    })}
+                                    <td className="px-4 py-2.5 text-right border border-slate-300 bg-teal-200/80 whitespace-nowrap tabular-nums">
+                                        {overall?.avg_upah !== null ? (
+                                            <div>
+                                                <div>{formatRupiah(overall.avg_upah)}</div>
+                                                <div className="text-[10px] font-semibold text-teal-900/80">
+                                                    {overall.count} mandor
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            '-'
+                                        )}
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </div>
+
+            {/* 2. DIAGRAM BATANG RATA-RATA PENDAPATAN PER KEBUN */}
+            <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-xs space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div>
+                        <h2 className="text-base font-bold text-slate-800">
+                            Grafik Rata-Rata Pendapatan per Kebun
+                        </h2>
+                        <p className="text-xs text-slate-500">
+                            Perbandingan rata-rata upah kerja Mandor (Exist &amp; Resign dengan upah &gt; 0) di setiap kebun (penempatan)
+                        </p>
+                    </div>
+                    {overall?.avg_upah !== null && (
+                        <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums">
+                            Rata-Rata Total: {formatRupiah(overall.avg_upah)}
+                        </span>
+                    )}
+                </div>
+
+                {chart_data.length === 0 ? (
+                    <div className="py-12 text-center text-slate-400 text-xs">
+                        Belum ada data rata-rata pendapatan per kebun pada filter yang dipilih.
+                    </div>
+                ) : (
+                    <div className="overflow-x-auto pb-2">
+                        <div
+                            className="h-[460px] w-full pt-2"
+                            style={{ minWidth: `${Math.max(720, chart_data.length * 76)}px` }}
+                        >
+                            <ResponsiveContainer width="100%" height="100%">
+                                <BarChart
+                                    data={chart_data}
+                                    margin={{ top: 16, right: 24, left: 16, bottom: rotateXLabels ? 42 : 16 }}
+                                >
+                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                                <XAxis
+                                    dataKey="name"
+                                    stroke="#64748b"
+                                    fontSize={11}
+                                    fontWeight={600}
+                                    tickLine={false}
+                                    interval={0}
+                                    angle={rotateXLabels ? -25 : 0}
+                                    textAnchor={rotateXLabels ? 'end' : 'middle'}
+                                    height={rotateXLabels ? 65 : 30}
+                                />
+                                <YAxis
+                                    stroke="#64748b"
+                                    fontSize={11}
+                                    tickLine={false}
+                                    axisLine={false}
+                                    width={88}
+                                    domain={[0, kebunYMax]}
+                                    ticks={kebunYTicks}
+                                    tickFormatter={formatFullRupiahTick}
+                                />
+                                <Tooltip
+                                    content={({ active, payload }) => {
+                                        if (!active || !payload || !payload.length) return null;
+                                        const item = payload[0].payload;
+                                        return (
+                                            <div className="bg-slate-900/95 backdrop-blur-xs text-white p-3 rounded-xl shadow-xl border border-slate-700 text-xs space-y-1.5 min-w-[220px]">
+                                                <div className="font-bold text-slate-100 border-b border-slate-700 pb-1">
+                                                    {item.name}
+                                                </div>
+                                                <div className="flex justify-between items-center text-slate-300">
+                                                    <span>Rata-Rata Upah:</span>
+                                                    <span className="font-bold text-teal-300 tabular-nums">
+                                                        {formatRupiah(item.avg_upah)}
+                                                    </span>
+                                                </div>
+                                                <div className="flex justify-between items-center text-slate-300">
+                                                    <span>Jumlah Mandor:</span>
+                                                    <span className="font-bold text-emerald-400">
+                                                        {item.count} orang
+                                                    </span>
+                                                </div>
+                                                <div className="flex justify-between items-center text-slate-400 border-t border-slate-700 pt-1">
+                                                    <span>Min / Max:</span>
+                                                    <span className="font-medium text-slate-200 tabular-nums">
+                                                        {formatRupiah(item.min_upah)} – {formatRupiah(item.max_upah)}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        );
+                                    }}
+                                />
+                                <Legend verticalAlign="top" height={32} iconType="circle" />
+                                <Bar
+                                    dataKey="avg_upah"
+                                    name="Rata-Rata Pendapatan (Upah Kerja)"
+                                    fill="#0f766e"
+                                    radius={[6, 6, 0, 0]}
+                                    maxBarSize={48}
+                                />
+                                </BarChart>
+                            </ResponsiveContainer>
+                        </div>
+                    </div>
+                )}
+            </div>
+
+            {/* 3. DIAGRAM BATANG PERBANDINGAN PENDAPATAN PER JABATAN ANTAR WILAYAH KERJA */}
+            <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-xs space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div>
+                        <h2 className="text-base font-bold text-slate-800">
+                            Grafik Perbandingan Pendapatan per Jabatan antar Wilayah Kerja
+                        </h2>
+                        <p className="text-xs text-slate-500">
+                            Rata-rata pendapatan per Jabatan Saat Ini yang dibandingkan antar Wilayah Kerja (Exist &amp; Resign dengan upah &gt; 0)
+                        </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        {totalJabatanItems > 0 && (
+                            <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                {totalJabatanItems} Jabatan
+                            </span>
+                        )}
+                        {wilayah_kerja_list.length > 0 && (
+                            <span className="px-3 py-1 rounded-full text-xs font-bold bg-orange-50 text-orange-800 border border-orange-200">
+                                {wilayah_kerja_list.length} Wilayah Kerja
+                            </span>
+                        )}
+                    </div>
+                </div>
+
+                {jabatan_wilayah_chart_data.length === 0 || wilayah_kerja_list.length === 0 ? (
+                    <div className="py-12 text-center text-slate-400 text-xs">
+                        Belum ada data Wilayah Kerja dan Jabatan Saat Ini dengan upah kerja &gt; 0 pada filter yang dipilih.
+                    </div>
+                ) : (
+                    <>
+                        <div className="overflow-x-auto">
+                            <div className="h-[460px] min-w-[680px] w-full pt-2">
+                                <ResponsiveContainer width="100%" height="100%">
+                                    <BarChart
+                                        data={paginatedJabatanChartData}
+                                        margin={{ top: 16, right: 24, left: 16, bottom: rotateJabatanLabels ? 48 : 20 }}
+                                    >
+                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                                <XAxis
+                                    dataKey="jabatan"
+                                    stroke="#64748b"
+                                    fontSize={11}
+                                    fontWeight={600}
+                                    tickLine={false}
+                                    interval={0}
+                                    angle={rotateJabatanLabels ? -20 : 0}
+                                    textAnchor={rotateJabatanLabels ? 'end' : 'middle'}
+                                    height={rotateJabatanLabels ? 70 : 34}
+                                />
+                                <YAxis
+                                    stroke="#64748b"
+                                    fontSize={11}
+                                    tickLine={false}
+                                    axisLine={false}
+                                    width={88}
+                                    domain={[0, wilayahYMax]}
+                                    ticks={wilayahYTicks}
+                                    tickFormatter={formatFullRupiahTick}
+                                />
+                                <Tooltip
+                                    content={({ active, payload, label }) => {
+                                        if (!active || !payload || !payload.length) return null;
+                                        const rowItem = payload[0].payload;
+                                        return (
+                                            <div className="bg-slate-900/95 backdrop-blur-xs text-white p-3 rounded-xl shadow-xl border border-slate-700 text-xs space-y-1.5 min-w-[230px]">
+                                                <div className="font-bold text-slate-100 border-b border-slate-700 pb-1">
+                                                    {label}
+                                                </div>
+                                                {payload.map((entry) => {
+                                                    const cnt = rowItem.counts?.[entry.dataKey] ?? 0;
+                                                    return (
+                                                        <div key={entry.dataKey} className="flex items-center justify-between gap-4">
+                                                            <span className="flex items-center gap-1.5 text-slate-200 font-medium">
+                                                                <span
+                                                                    className="w-2.5 h-2.5 rounded-xs inline-block shrink-0"
+                                                                    style={{ backgroundColor: entry.color }}
+                                                                />
+                                                                <span>{entry.name} ({cnt})</span>
+                                                            </span>
+                                                            <span className="font-bold text-white tabular-nums">
+                                                                {formatRupiah(entry.value)}
+                                                            </span>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        );
+                                    }}
+                                />
+                                <Legend verticalAlign="top" height={36} iconType="circle" />
+                                {wilayah_kerja_list.map((wk, idx) => (
+                                    <Bar
+                                        key={wk}
+                                        dataKey={wk}
+                                        name={wk}
+                                        fill={WILAYAH_KERJA_COLORS[idx % WILAYAH_KERJA_COLORS.length]}
+                                        radius={[6, 6, 0, 0]}
+                                        maxBarSize={36}
+                                    />
+                                ))}
+                                    </BarChart>
+                                </ResponsiveContainer>
+                            </div>
+                        </div>
+
+                        {totalJabatanPages > 1 && (
+                            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+                                <div>
+                                    Menampilkan <span className="font-bold text-slate-900">{jabatanStartIdx + 1}–{Math.min(jabatanStartIdx + JABATAN_PER_PAGE, totalJabatanItems)}</span> dari <span className="font-bold text-slate-900">{totalJabatanItems}</span> jabatan
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                    <button
+                                        type="button"
+                                        disabled={safeJabatanPage <= 1}
+                                        onClick={() => setJabatanPage((p) => Math.max(1, p - 1))}
+                                        className="px-2.5 py-1.5 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent font-semibold transition inline-flex items-center gap-1"
+                                    >
+                                        <ChevronLeft className="w-3.5 h-3.5" />
+                                        <span>Sebelumnya</span>
+                                    </button>
+                                    <span className="px-2.5 font-mono font-bold text-slate-700">
+                                        {safeJabatanPage} / {totalJabatanPages}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        disabled={safeJabatanPage >= totalJabatanPages}
+                                        onClick={() => setJabatanPage((p) => Math.min(totalJabatanPages, p + 1))}
+                                        className="px-2.5 py-1.5 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-40 disabled:hover:bg-transparent font-semibold transition inline-flex items-center gap-1"
+                                    >
+                                        <span>Berikutnya</span>
+                                        <ChevronRight className="w-3.5 h-3.5" />
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                    </>
+                )}
+            </div>
+        </div>
+    );
+}
+
+// -----------------------------------------------------------------------------------------
+// TAB 8: Competency Mapping (Scatter Plot Teknis vs Non Teknis - Mandor Aktif)
+// -----------------------------------------------------------------------------------------
+const COMPETENCY_QUADRANTS = {
+    mentoring: {
+        key: 'mentoring',
+        title: 'Mentoring',
+        subtitle: 'Pendampingan User/Asisten/Askep',
+        color: '#2563eb',
+        areaFill: 'rgba(37, 99, 235, 0.06)',
+        badgeClass: 'bg-blue-50 text-blue-800 border-blue-200',
+        cardClass: 'border-blue-200 bg-blue-50/70 hover:bg-blue-100/70',
+        cardActiveClass: 'border-blue-600 bg-blue-100 ring-2 ring-blue-500/30',
+        dotBg: 'bg-blue-600',
+        textAccent: 'text-blue-800',
+    },
+    talent: {
+        key: 'talent',
+        title: 'Potensi Talent',
+        subtitle: 'Promosi Jabatan Produksi/ Program FAT',
+        color: '#16a34a',
+        areaFill: 'rgba(22, 163, 74, 0.06)',
+        badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+        cardClass: 'border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100/70',
+        cardActiveClass: 'border-emerald-600 bg-emerald-100 ring-2 ring-emerald-500/30',
+        dotBg: 'bg-emerald-600',
+        textAccent: 'text-emerald-800',
+    },
+    refreshment: {
+        key: 'refreshment',
+        title: 'Program Refreshment',
+        subtitle: 'KKM & Famgath',
+        color: '#e11d48',
+        areaFill: 'rgba(225, 29, 72, 0.06)',
+        badgeClass: 'bg-rose-50 text-rose-800 border-rose-200',
+        cardClass: 'border-rose-200 bg-rose-50/70 hover:bg-rose-100/70',
+        cardActiveClass: 'border-rose-600 bg-rose-100 ring-2 ring-rose-500/30',
+        dotBg: 'bg-rose-600',
+        textAccent: 'text-rose-800',
+    },
+    coaching: {
+        key: 'coaching',
+        title: 'Coaching',
+        subtitle: 'Pembinaan by TC & Kebun',
+        color: '#d97706',
+        areaFill: 'rgba(217, 119, 6, 0.06)',
+        badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+        cardClass: 'border-amber-200 bg-amber-50/70 hover:bg-amber-100/70',
+        cardActiveClass: 'border-amber-600 bg-amber-100 ring-2 ring-amber-500/30',
+        dotBg: 'bg-amber-600',
+        textAccent: 'text-amber-800',
+    },
+};
+
+function classifyCompetencyQuadrant(teknis, nonTeknis, threshold = 2.5) {
+    if (teknis < threshold && nonTeknis >= threshold) return 'mentoring';
+    if (teknis >= threshold && nonTeknis >= threshold) return 'talent';
+    if (teknis < threshold && nonTeknis < threshold) return 'refreshment';
+    return 'coaching';
+}
+
+function TabCompetencyMapping({ data, selectedYears }) {
+    if (!data) return null;
+
+    const {
+        points = [],
+        total_exist = 0,
+        empty_count = 0,
+        threshold = 2.5,
+    } = data;
+
+    const [activeQuadrant, setActiveQuadrant] = useState('all');
+    const [showLabels, setShowLabels] = useState(true);
+    const [searchTerm, setSearchTerm] = useState('');
+
+    const yearSummaryLabel = selectedYears?.length ? selectedYears.join(', ') : '-';
+
+    const enrichedPoints = useMemo(() => {
+        return points.map((p) => {
+            const qKey = classifyCompetencyQuadrant(p.teknis, p.non_teknis, threshold);
+            const firstName = String(p.nama_lengkap || '').trim().split(/\s+/)[0] || p.nama_lengkap;
+            return {
+                ...p,
+                quadrant: qKey,
+                short_name: firstName.length > 14 ? `${firstName.slice(0, 12)}…` : firstName,
+            };
+        });
+    }, [points, threshold]);
+
+    const groupedByQuadrant = useMemo(() => {
+        const groups = {
+            mentoring: [],
+            talent: [],
+            refreshment: [],
+            coaching: [],
+        };
+        enrichedPoints.forEach((p) => {
+            if (groups[p.quadrant]) {
+                groups[p.quadrant].push(p);
+            }
+        });
+        return groups;
+    }, [enrichedPoints]);
+
+    const filteredTableRows = useMemo(() => {
+        const q = searchTerm.trim().toLowerCase();
+        return enrichedPoints.filter((p) => {
+            if (activeQuadrant !== 'all' && p.quadrant !== activeQuadrant) {
+                return false;
+            }
+            if (!q) return true;
+            return (
+                (p.nama_lengkap || '').toLowerCase().includes(q) ||
+                (p.penempatan || '').toLowerCase().includes(q) ||
+                (p.jabatan || '').toLowerCase().includes(q) ||
+                (p.wilayah_kerja || '').toLowerCase().includes(q)
+            );
+        });
+    }, [enrichedPoints, activeQuadrant, searchTerm]);
+
+    const handleToggleQuadrant = (qKey) => {
+        setActiveQuadrant((prev) => (prev === qKey ? 'all' : qKey));
+    };
+
+    const matrixOrder = ['mentoring', 'talent', 'refreshment', 'coaching'];
+
+    return (
+        <div className="space-y-6">
+            {/* HEADER + SCATTER + MATRIKS 2x2 */}
+            <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-xs space-y-5">
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                    <div className="flex items-start gap-2.5">
+                        <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
+                            <Target className="w-5 h-5" />
+                        </div>
+                        <div>
+                            <h2 className="text-base font-bold text-slate-800">
+                                Competency Mapping Mandor Aktif (Teknis vs Non Teknis)
+                            </h2>
+                            <p className="text-xs text-slate-500">
+                                Sebaran skor Teknis (Sumbu X) dan Non Teknis (Sumbu Y) rentang 0,0 – 5,0 dengan batas kuadran {threshold} untuk tahun angkatan {yearSummaryLabel}
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                        {empty_count > 0 && (
+                            <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                                {empty_count} mandor aktif belum memiliki skor
+                            </span>
+                        )}
+                        <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                            {enrichedPoints.length} / {total_exist} Mandor Terpetakan
+                        </span>
+                        <label className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 cursor-pointer select-none hover:bg-slate-200/70 transition">
+                            <input
+                                type="checkbox"
+                                checked={showLabels}
+                                onChange={(e) => setShowLabels(e.target.checked)}
+                                className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 w-3.5 h-3.5 accent-emerald-600"
+                            />
+                            <span>Tampilkan Nama</span>
+                        </label>
+                    </div>
+                </div>
+
+                {enrichedPoints.length === 0 ? (
+                    <div className="py-14 text-center text-slate-400 text-xs space-y-1">
+                        <p className="font-semibold text-slate-600">Belum ada data skor Teknis &amp; Non Teknis untuk Mandor Aktif.</p>
+                        <p>Silakan lengkapi kolom Teknis dan Non Teknis di halaman Database Mandor.</p>
+                    </div>
+                ) : (
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+                        {/* KIRI (8 COL): SCATTER PLOT 4 KUADRAN */}
+                        <div className="lg:col-span-8 bg-slate-50/40 rounded-2xl border border-slate-200/80 p-4 flex flex-col">
+                            <div className="flex items-center justify-between mb-2">
+                                <span className="text-xs font-bold text-slate-700">
+                                    Sebaran Hasil Monitoring Mandor Aktif
+                                </span>
+                                {activeQuadrant !== 'all' && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setActiveQuadrant('all')}
+                                        className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 underline"
+                                    >
+                                        Tampilkan Semua Kuadran
+                                    </button>
+                                )}
+                            </div>
+
+                            <div className="h-[460px] w-full">
+                                <ResponsiveContainer width="100%" height="100%">
+                                    <ScatterChart margin={{ top: 20, right: 28, bottom: 32, left: 16 }}>
+                                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+
+                                        {/* 4 Kuadran Pastel Background + Corner Labels */}
+                                        <ReferenceArea
+                                            x1={0}
+                                            x2={threshold}
+                                            y1={threshold}
+                                            y2={5}
+                                            fill={COMPETENCY_QUADRANTS.mentoring.areaFill}
+                                            fillOpacity={1}
+                                            label={{
+                                                value: 'Mentoring',
+                                                position: 'insideTopLeft',
+                                                fill: '#1d4ed8',
+                                                fontSize: 11,
+                                                fontWeight: 700,
+                                            }}
+                                        />
+                                        <ReferenceArea
+                                            x1={threshold}
+                                            x2={5}
+                                            y1={threshold}
+                                            y2={5}
+                                            fill={COMPETENCY_QUADRANTS.talent.areaFill}
+                                            fillOpacity={1}
+                                            label={{
+                                                value: 'Potensi Talent',
+                                                position: 'insideTopRight',
+                                                fill: '#15803d',
+                                                fontSize: 11,
+                                                fontWeight: 700,
+                                            }}
+                                        />
+                                        <ReferenceArea
+                                            x1={0}
+                                            x2={threshold}
+                                            y1={0}
+                                            y2={threshold}
+                                            fill={COMPETENCY_QUADRANTS.refreshment.areaFill}
+                                            fillOpacity={1}
+                                            label={{
+                                                value: 'Program Refreshment',
+                                                position: 'insideBottomLeft',
+                                                fill: '#be123c',
+                                                fontSize: 11,
+                                                fontWeight: 700,
+                                            }}
+                                        />
+                                        <ReferenceArea
+                                            x1={threshold}
+                                            x2={5}
+                                            y1={0}
+                                            y2={threshold}
+                                            fill={COMPETENCY_QUADRANTS.coaching.areaFill}
+                                            fillOpacity={1}
+                                            label={{
+                                                value: 'Coaching',
+                                                position: 'insideBottomRight',
+                                                fill: '#b45309',
+                                                fontSize: 11,
+                                                fontWeight: 700,
+                                            }}
+                                        />
+
+                                        {/* Garis Tengah Kuadran */}
+                                        <ReferenceLine x={threshold} stroke="#64748b" strokeDasharray="4 4" strokeWidth={1.5} />
+                                        <ReferenceLine y={threshold} stroke="#64748b" strokeDasharray="4 4" strokeWidth={1.5} />
+
+                                        <XAxis
+                                            type="number"
+                                            dataKey="teknis"
+                                            name="Teknis"
+                                            domain={[0, 5]}
+                                            ticks={[0, 1, 2, 2.5, 3, 4, 5]}
+                                            stroke="#64748b"
+                                            fontSize={11}
+                                            tickLine={false}
+                                            label={{
+                                                value: 'Teknis',
+                                                position: 'insideBottom',
+                                                offset: -18,
+                                                fill: '#334155',
+                                                fontSize: 12,
+                                                fontWeight: 700,
+                                            }}
+                                        />
+                                        <YAxis
+                                            type="number"
+                                            dataKey="non_teknis"
+                                            name="Non Teknis"
+                                            domain={[0, 5]}
+                                            ticks={[0, 1, 2, 2.5, 3, 4, 5]}
+                                            stroke="#64748b"
+                                            fontSize={11}
+                                            tickLine={false}
+                                            width={42}
+                                            label={{
+                                                value: 'Non Teknis',
+                                                angle: -90,
+                                                position: 'insideLeft',
+                                                offset: 4,
+                                                fill: '#334155',
+                                                fontSize: 12,
+                                                fontWeight: 700,
+                                            }}
+                                        />
+                                        <ZAxis range={[100, 100]} />
+
+                                        <Tooltip
+                                            cursor={{ strokeDasharray: '3 3' }}
+                                            content={({ active, payload }) => {
+                                                if (!active || !payload || !payload.length) return null;
+                                                const item = payload[0].payload;
+                                                const qMeta = COMPETENCY_QUADRANTS[item.quadrant];
+                                                return (
+                                                    <div className="bg-slate-900/95 backdrop-blur-xs text-white p-3 rounded-xl shadow-xl border border-slate-700 text-xs space-y-1.5 min-w-[230px]">
+                                                        <div className="font-bold text-slate-100 border-b border-slate-700 pb-1">
+                                                            {item.nama_lengkap}
+                                                        </div>
+                                                        <div className="text-[11px] text-slate-300">
+                                                            {item.jabatan} • {item.penempatan}
+                                                        </div>
+                                                        <div className="grid grid-cols-2 gap-2 pt-1">
+                                                            <div className="bg-slate-800/80 rounded-lg px-2 py-1">
+                                                                <span className="text-[10px] text-slate-400 block">Teknis (X)</span>
+                                                                <span className="font-bold text-white tabular-nums">{item.teknis}</span>
+                                                            </div>
+                                                            <div className="bg-slate-800/80 rounded-lg px-2 py-1">
+                                                                <span className="text-[10px] text-slate-400 block">Non Teknis (Y)</span>
+                                                                <span className="font-bold text-white tabular-nums">{item.non_teknis}</span>
+                                                            </div>
+                                                        </div>
+                                                        {qMeta && (
+                                                            <div className="pt-1 border-t border-slate-700">
+                                                                <div className="flex items-center gap-1.5 font-bold" style={{ color: qMeta.color === '#2563eb' ? '#60a5fa' : qMeta.color === '#16a34a' ? '#4ade80' : qMeta.color === '#e11d48' ? '#fb7185' : '#fbbf24' }}>
+                                                                    <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: qMeta.color }} />
+                                                                    <span>{qMeta.title}</span>
+                                                                </div>
+                                                                <div className="text-[10px] text-slate-300 mt-0.5">
+                                                                    {qMeta.subtitle}
+                                                                </div>
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                );
+                                            }}
+                                        />
+
+                                        {matrixOrder.map((qKey) => {
+                                            const qMeta = COMPETENCY_QUADRANTS[qKey];
+                                            const qPoints = groupedByQuadrant[qKey] || [];
+                                            const isDimmed = activeQuadrant !== 'all' && activeQuadrant !== qKey;
+                                            return (
+                                                <Scatter
+                                                    key={qKey}
+                                                    name={qMeta.title}
+                                                    data={qPoints}
+                                                    fill={qMeta.color}
+                                                    fillOpacity={isDimmed ? 0.18 : 0.9}
+                                                    stroke="#ffffff"
+                                                    strokeWidth={1.5}
+                                                >
+                                                    {showLabels && !isDimmed && (
+                                                        <LabelList
+                                                            dataKey="short_name"
+                                                            position="right"
+                                                            offset={6}
+                                                            style={{
+                                                                fontSize: 10,
+                                                                fontWeight: 600,
+                                                                fill: '#334155',
+                                                                pointerEvents: 'none',
+                                                            }}
+                                                        />
+                                                    )}
+                                                </Scatter>
+                                            );
+                                        })}
+                                    </ScatterChart>
+                                </ResponsiveContainer>
+                            </div>
+                        </div>
+
+                        {/* KANAN (4 COL): MATRIKS KETERANGAN 2x2 INTERAKTIF */}
+                        <div className="lg:col-span-4 flex flex-col justify-between gap-3">
+                            <div className="space-y-1">
+                                <h3 className="text-sm font-bold text-slate-800">
+                                    Keterangan Kuadran &amp; Tindak Lanjut
+                                </h3>
+                                <p className="text-[11px] text-slate-500">
+                                    Klik kotak kuadran di bawah untuk menyorot titik &amp; memfilter daftar mandor.
+                                </p>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-3 flex-1">
+                                {matrixOrder.map((qKey) => {
+                                    const qMeta = COMPETENCY_QUADRANTS[qKey];
+                                    const count = (groupedByQuadrant[qKey] || []).length;
+                                    const pct = enrichedPoints.length > 0 ? Math.round((count / enrichedPoints.length) * 100) : 0;
+                                    const isSelected = activeQuadrant === qKey;
+
+                                    return (
+                                        <button
+                                            key={qKey}
+                                            type="button"
+                                            onClick={() => handleToggleQuadrant(qKey)}
+                                            className={`text-left p-4 rounded-2xl border transition-all flex flex-col justify-between gap-3 ${
+                                                isSelected ? qMeta.cardActiveClass : qMeta.cardClass
+                                            }`}
+                                        >
+                                            <div className="space-y-1.5">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                                                        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${qMeta.dotBg}`} />
+                                                        <span>{qMeta.title}</span>
+                                                    </span>
+                                                </div>
+                                                <p className="text-[11px] font-medium text-slate-700 leading-snug">
+                                                    ({qMeta.subtitle})
+                                                </p>
+                                            </div>
+
+                                            <div className="pt-2 border-t border-slate-900/10 flex items-end justify-between gap-2">
+                                                <div>
+                                                    <span className={`text-lg font-extrabold tabular-nums ${qMeta.textAccent}`}>
+                                                        {count}
+                                                    </span>
+                                                    <span className="text-[11px] text-slate-600 ml-1">mandor</span>
+                                                </div>
+                                                <span className="text-[11px] font-bold text-slate-700 tabular-nums">
+                                                    {pct}%
+                                                </span>
+                                            </div>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+
+                            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-[11px] text-slate-600 space-y-1">
+                                <div className="font-bold text-slate-700">Panduan Sumbu:</div>
+                                <div>• <span className="font-semibold">Atas / Bawah</span>: Skor Non Teknis ≥ {threshold} vs &lt; {threshold}</div>
+                                <div>• <span className="font-semibold">Kanan / Kiri</span>: Skor Teknis ≥ {threshold} vs &lt; {threshold}</div>
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </div>
+
+            {/* TABEL DAFTAR MANDOR & KATEGORI KUADRAN */}
+            {enrichedPoints.length > 0 && (
+                <div className="bg-white rounded-2xl border border-slate-100 shadow-xs overflow-hidden">
+                    <div className="p-5 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                        <div>
+                            <h3 className="text-sm font-bold text-slate-800">
+                                Daftar Mandor Aktif &amp; Rekomendasi Program
+                            </h3>
+                            <p className="text-xs text-slate-400">
+                                Cari nama mandor (mis. Rafi) untuk langsung melihat skor Teknis, Non Teknis, dan kategori tindak lanjutnya
+                            </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                            <div className="relative">
+                                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                                <input
+                                    type="text"
+                                    value={searchTerm}
+                                    onChange={(e) => setSearchTerm(e.target.value)}
+                                    placeholder="Cari nama, kebun, jabatan..."
+                                    className="pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600 w-56"
+                                />
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Filter Pills */}
+                    <div className="px-5 py-2.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setActiveQuadrant('all')}
+                            className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
+                                activeQuadrant === 'all'
+                                    ? 'bg-slate-800 text-white border-slate-800'
+                                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                            }`}
+                        >
+                            Semua ({enrichedPoints.length})
+                        </button>
+                        {matrixOrder.map((qKey) => {
+                            const qMeta = COMPETENCY_QUADRANTS[qKey];
+                            const cnt = (groupedByQuadrant[qKey] || []).length;
+                            const isActive = activeQuadrant === qKey;
+                            return (
+                                <button
+                                    key={qKey}
+                                    type="button"
+                                    onClick={() => setActiveQuadrant(isActive ? 'all' : qKey)}
+                                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition ${
+                                        isActive
+                                            ? qMeta.cardActiveClass + ' text-slate-900'
+                                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                                    }`}
+                                >
+                                    <span className={`w-2 h-2 rounded-full ${qMeta.dotBg}`} />
+                                    <span>{qMeta.title} ({cnt})</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
+                        <table className="w-full text-xs text-slate-700 border-collapse">
+                            <thead className="sticky top-0 z-10">
+                                <tr className="bg-slate-800 text-white font-bold">
+                                    <th className="px-3 py-2.5 text-center border border-slate-700 w-12">No</th>
+                                    <th className="px-4 py-2.5 text-left border border-slate-700">Nama Lengkap</th>
+                                    <th className="px-3 py-2.5 text-left border border-slate-700">Kebun</th>
+                                    <th className="px-3 py-2.5 text-left border border-slate-700">Jabatan Saat Ini</th>
+                                    <th className="px-3 py-2.5 text-left border border-slate-700">Wilayah Kerja</th>
+                                    <th className="px-3 py-2.5 text-center border border-slate-700">Teknis</th>
+                                    <th className="px-3 py-2.5 text-center border border-slate-700">Non Teknis</th>
+                                    <th className="px-4 py-2.5 text-left border border-slate-700">Kategori / Tindak Lanjut</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                                {filteredTableRows.length === 0 ? (
+                                    <tr>
+                                        <td colSpan="8" className="px-4 py-8 text-center text-slate-400">
+                                            Tidak ada mandor yang cocok dengan filter atau pencarian.
+                                        </td>
+                                    </tr>
+                                ) : (
+                                    filteredTableRows.map((row, idx) => {
+                                        const qMeta = COMPETENCY_QUADRANTS[row.quadrant];
+                                        return (
+                                            <tr key={row.id} className="hover:bg-slate-50 transition-colors">
+                                                <td className="px-3 py-2 text-center text-slate-400 font-medium border border-slate-200">{idx + 1}</td>
+                                                <td className="px-4 py-2 font-bold text-slate-900 border border-slate-200 whitespace-nowrap">{row.nama_lengkap}</td>
+                                                <td className="px-3 py-2 text-slate-700 border border-slate-200 whitespace-nowrap">{row.penempatan}</td>
+                                                <td className="px-3 py-2 text-slate-700 border border-slate-200 whitespace-nowrap">{row.jabatan}</td>
+                                                <td className="px-3 py-2 text-slate-600 border border-slate-200 whitespace-nowrap">{row.wilayah_kerja || '-'}</td>
+                                                <td className="px-3 py-2 text-center font-bold text-slate-800 border border-slate-200 tabular-nums">{row.teknis}</td>
+                                                <td className="px-3 py-2 text-center font-bold text-slate-800 border border-slate-200 tabular-nums">{row.non_teknis}</td>
+                                                <td className="px-4 py-2 border border-slate-200 whitespace-nowrap">
+                                                    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${qMeta.badgeClass}`}>
+                                                        <span className={`w-2 h-2 rounded-full ${qMeta.dotBg}`} />
+                                                        <span>{qMeta.title}</span>
+                                                    </span>
+                                                    <span className="text-[11px] text-slate-400 ml-2">
+                                                        {qMeta.subtitle}
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
