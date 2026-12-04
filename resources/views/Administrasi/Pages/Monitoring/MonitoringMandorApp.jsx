@@ -2074,8 +2074,10 @@ function TabPendapatanMandor({ data, selectedYears }) {
                 )}
             </div>
 
-            {/* 2. DIAGRAM BATANG RATA-RATA PENDAPATAN PER KEBUN */}
-            <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-xs space-y-4">
+            {/* 2 & 3. DUA GRAFIK PENDAPATAN DALAM 1 BARIS (2 KOLOM) */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+                {/* 2. DIAGRAM BATANG RATA-RATA PENDAPATAN PER KEBUN */}
+                <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-xs flex flex-col justify-between gap-4 min-w-0">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
                     <div>
                         <h2 className="text-base font-bold text-slate-800">
@@ -2097,10 +2099,10 @@ function TabPendapatanMandor({ data, selectedYears }) {
                         Belum ada data rata-rata pendapatan per kebun pada filter yang dipilih.
                     </div>
                 ) : (
-                    <div className="overflow-x-auto pb-2">
+                    <div className="overflow-x-auto pb-2 flex-1">
                         <div
-                            className="h-[460px] w-full pt-2"
-                            style={{ minWidth: `${Math.max(720, chart_data.length * 76)}px` }}
+                            className="h-[440px] w-full pt-2"
+                            style={{ minWidth: `${Math.max(520, chart_data.length * 72)}px` }}
                         >
                             <ResponsiveContainer width="100%" height="100%">
                                 <BarChart
@@ -2175,8 +2177,8 @@ function TabPendapatanMandor({ data, selectedYears }) {
                 )}
             </div>
 
-            {/* 3. DIAGRAM BATANG PERBANDINGAN PENDAPATAN PER JABATAN ANTAR WILAYAH KERJA */}
-            <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-xs space-y-4">
+                {/* 3. DIAGRAM BATANG PERBANDINGAN PENDAPATAN PER JABATAN ANTAR WILAYAH KERJA */}
+                <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-xs flex flex-col justify-between gap-4 min-w-0">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
                     <div>
                         <h2 className="text-base font-bold text-slate-800">
@@ -2206,8 +2208,8 @@ function TabPendapatanMandor({ data, selectedYears }) {
                     </div>
                 ) : (
                     <>
-                        <div className="overflow-x-auto">
-                            <div className="h-[460px] min-w-[680px] w-full pt-2">
+                        <div className="overflow-x-auto flex-1">
+                            <div className="h-[440px] min-w-[540px] w-full pt-2">
                                 <ResponsiveContainer width="100%" height="100%">
                                     <BarChart
                                         data={paginatedJabatanChartData}
@@ -2313,6 +2315,7 @@ function TabPendapatanMandor({ data, selectedYears }) {
                         )}
                     </>
                 )}
+            </div>
             </div>
         </div>
     );
