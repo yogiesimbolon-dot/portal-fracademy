@@ -166,7 +166,7 @@
 <!-- SECTION: Monitoring -->
         @canany(['view_monitoring', 'edit_monitoring'])
         <details class="group"
-            {{ request()->routeIs('administrasi.monitoring-summarized.*', 'administrasi.monitoring-alumni.*', 'administrasi.monitoring-lulusan.*', 'administrasi.asisten.*', 'administrasi.mandor.*', 'administrasi.monitoring.*') ? 'open' : '' }}>
+            {{ request()->routeIs('administrasi.monitoring-summarized.*', 'administrasi.monitoring-alumni.*', 'administrasi.monitoring-lulusan.*', 'administrasi.asisten.*', 'administrasi.mandor.*', 'administrasi.monitoring-mandor.*', 'administrasi.monitoring.*') ? 'open' : '' }}>
             <summary
                 class="flex cursor-pointer list-none items-center justify-between rounded-lg px-4 py-3 mt-2 text-xs font-bold uppercase tracking-widest text-[#A1A1AA] hover:bg-[#F9FAFB] [&::-webkit-details-marker]:hidden">
                 <span>Monitoring</span>
