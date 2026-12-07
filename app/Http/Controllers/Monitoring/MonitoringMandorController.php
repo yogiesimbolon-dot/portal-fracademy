@@ -170,6 +170,11 @@ class MonitoringMandorController extends Controller
         // -------------------------------------------------------------
         $tab8 = $this->aggregateCompetencyMapping($selectedYears, $activeRegionFilter);
 
+        // -------------------------------------------------------------
+        // TAB 9: Mandor Resign (Cluster Alasan, Kebun, Tanggal Resign Bulanan, Jabatan)
+        // -------------------------------------------------------------
+        $tab9 = $this->aggregateMandorResign($selectedYears, $activeRegionFilter);
+
         return response()->json([
             'success' => true,
             'meta' => [
@@ -194,6 +199,7 @@ class MonitoringMandorController extends Controller
             'tab6' => $tab6,
             'tab7' => $tab7,
             'tab8' => $tab8,
+            'tab9' => $tab9,
         ]);
     }
 
@@ -1272,5 +1278,255 @@ class MonitoringMandorController extends Controller
             'empty_count' => $emptyCount,
             'threshold' => 2.5,
         ];
+    }
+
+    /**
+     * Tab 9: Analisis Mandor Resign
+     * 1. Cluster penyebab resign (alasan_resign)
+     * 2. Persentase kontribusi resign antar kebun (penempatan)
+     * 3. Tren tanggal_resign bulanan (1-12) per tahun (format utama DD/MM/YYYY)
+     * 4. Resign berdasarkan kolom jabatan awal (jabatan)
+     */
+    private function aggregateMandorResign(array $years, array $regions = []): array
+    {
+        $hasAlasanCol = Schema::hasColumn('mandor', 'alasan_resign');
+
+        $selectCols = ['id', 'penempatan', 'jabatan', 'tanggal_resign', 'status'];
+        if ($hasAlasanCol) {
+            $selectCols[] = 'alasan_resign';
+        }
+
+        $resignRecords = $this->filteredMandorQuery($regions, $years)
+            ->whereRaw($this->isResignSql())
+            ->select($selectCols)
+            ->get();
+
+        $totalResign = $resignRecords->count();
+
+        // 1. Daftar Lengkap Penyebab Resign (tanpa penggabungan cluster)
+        $reasonBuckets = [];
+        $filledReasonCount = 0;
+        $emptyReasonCount = 0;
+
+        // 2. Kontribusi Resign per Kebun (penempatan)
+        $kebunCounts = [];
+
+        // 3. Tanggal Resign (DD/MM/YYYY) per Tahun & Bulan (1-12)
+        $monthlyCountsByYear = [];
+        $parsedDateCount = 0;
+        $unparsedDateCount = 0;
+
+        // 4. Resign Berdasarkan Jabatan (kolom jabatan)
+        $jabatanCounts = [];
+
+        foreach ($resignRecords as $rec) {
+            // --- 1. Alasan Resign (tampilkan semua alasan unik apa adanya) ---
+            $rawReason = $hasAlasanCol ? trim((string) ($rec->alasan_resign ?? '')) : '';
+            $cleanReason = preg_replace('/\s+/', ' ', $rawReason);
+            if ($cleanReason === '' || $cleanReason === '-' || strtolower($cleanReason) === 'null') {
+                $emptyReasonCount++;
+                $reasonKey = '__belum_diisi__';
+                $displayLabel = 'Belum Diisi';
+            } else {
+                $filledReasonCount++;
+                $reasonKey = mb_strtolower($cleanReason);
+                $displayLabel = $cleanReason;
+            }
+
+            if (! isset($reasonBuckets[$reasonKey])) {
+                $reasonBuckets[$reasonKey] = [
+                    'count' => 0,
+                    'labels' => [],
+                ];
+            }
+            $reasonBuckets[$reasonKey]['count']++;
+            $reasonBuckets[$reasonKey]['labels'][$displayLabel] = ($reasonBuckets[$reasonKey]['labels'][$displayLabel] ?? 0) + 1;
+
+            // --- 2. Kebun (penempatan) ---
+            $kebunName = trim((string) ($rec->penempatan ?? ''));
+            if ($kebunName === '') {
+                $kebunName = 'Tidak Tercatat';
+            }
+            $kebunCounts[$kebunName] = ($kebunCounts[$kebunName] ?? 0) + 1;
+
+            // --- 3. Tanggal Resign (DD/MM/YYYY) ---
+            $parsed = $this->parseResignDate($rec->tanggal_resign ?? null);
+            if ($parsed !== null) {
+                $parsedDateCount++;
+                $yr = $parsed['year'];
+                $mo = $parsed['month'];
+                if (! isset($monthlyCountsByYear[$yr])) {
+                    $monthlyCountsByYear[$yr] = array_fill(1, 12, 0);
+                }
+                $monthlyCountsByYear[$yr][$mo]++;
+            } else {
+                $unparsedDateCount++;
+            }
+
+            // --- 4. Jabatan (kolom jabatan) ---
+            $jabatanName = mb_strtoupper(trim((string) ($rec->jabatan ?? '')));
+            if ($jabatanName === '') {
+                $jabatanName = 'TIDAK TERCATAT';
+            }
+            $jabatanCounts[$jabatanName] = ($jabatanCounts[$jabatanName] ?? 0) + 1;
+        }
+
+        // Format 1: Semua Alasan Resign (diurutkan terbanyak -> tersedikit, Belum Diisi di akhir)
+        $reasonClusters = [];
+        $belumDiisiEntry = null;
+        foreach ($reasonBuckets as $reasonKey => $bucket) {
+            arsort($bucket['labels']);
+            $primaryLabel = (string) array_key_first($bucket['labels']);
+            $cnt = $bucket['count'];
+            $isEmpty = ($reasonKey === '__belum_diisi__');
+            $entry = [
+                'cluster' => $primaryLabel,
+                'count' => $cnt,
+                'pct' => $totalResign > 0 ? round(($cnt / $totalResign) * 100, 1) : 0,
+                'pct_filled' => (! $isEmpty && $filledReasonCount > 0) ? round(($cnt / $filledReasonCount) * 100, 1) : null,
+            ];
+
+            if ($isEmpty) {
+                $belumDiisiEntry = $entry;
+            } else {
+                $reasonClusters[] = $entry;
+            }
+        }
+        usort($reasonClusters, function ($a, $b) {
+            if ($b['count'] !== $a['count']) {
+                return $b['count'] <=> $a['count'];
+            }
+            return strcmp($a['cluster'], $b['cluster']);
+        });
+        if ($belumDiisiEntry !== null) {
+            $reasonClusters[] = $belumDiisiEntry;
+        }
+
+        // Format 2: Kebun Share (%)
+        $kebunRows = [];
+        foreach ($kebunCounts as $kebun => $cnt) {
+            $kebunRows[] = [
+                'kebun' => $kebun,
+                'resign' => $cnt,
+                'pct_share' => $totalResign > 0 ? round(($cnt / $totalResign) * 100, 1) : 0,
+            ];
+        }
+        usort($kebunRows, function ($a, $b) {
+            if ($b['resign'] !== $a['resign']) {
+                return $b['resign'] <=> $a['resign'];
+            }
+            return strcmp($a['kebun'], $b['kebun']);
+        });
+
+        // Format 3: Tanggal Resign 1-12 per Tahun
+        $availableResignYears = array_keys($monthlyCountsByYear);
+        rsort($availableResignYears, SORT_NUMERIC);
+        $availableResignYears = array_map('strval', $availableResignYears);
+        $defaultResignYear = $availableResignYears[0] ?? null;
+
+        $monthShortNames = [
+            1 => 'Jan', 2 => 'Feb', 3 => 'Mar', 4 => 'Apr',
+            5 => 'Mei', 6 => 'Jun', 7 => 'Jul', 8 => 'Agu',
+            9 => 'Sep', 10 => 'Okt', 11 => 'Nov', 12 => 'Des',
+        ];
+        $monthFullNames = [
+            1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April',
+            5 => 'Mei', 6 => 'Juni', 7 => 'Juli', 8 => 'Agustus',
+            9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember',
+        ];
+
+        $monthlyByYear = [];
+        $yearTotals = [];
+        foreach ($availableResignYears as $yr) {
+            $counts = $monthlyCountsByYear[$yr] ?? array_fill(1, 12, 0);
+            $yrTotal = array_sum($counts);
+            $yearTotals[$yr] = $yrTotal;
+            $series = [];
+            for ($m = 1; $m <= 12; $m++) {
+                $cnt = (int) ($counts[$m] ?? 0);
+                $series[] = [
+                    'month_num' => $m,
+                    'month' => "{$m} ({$monthShortNames[$m]})",
+                    'short_name' => $monthShortNames[$m],
+                    'full_name' => $monthFullNames[$m],
+                    'count' => $cnt,
+                    'pct' => $yrTotal > 0 ? round(($cnt / $yrTotal) * 100, 1) : 0,
+                ];
+            }
+            $monthlyByYear[$yr] = $series;
+        }
+
+        // Format 4: Resign per Jabatan (kolom jabatan)
+        $jabatanRows = [];
+        $unknownJabatanEntry = null;
+        foreach ($jabatanCounts as $jab => $cnt) {
+            $entry = [
+                'name' => $jab,
+                'resign' => $cnt,
+                'pct_share' => $totalResign > 0 ? round(($cnt / $totalResign) * 100, 1) : 0,
+            ];
+            if ($jab === 'TIDAK TERCATAT') {
+                $unknownJabatanEntry = $entry;
+            } else {
+                $jabatanRows[] = $entry;
+            }
+        }
+        usort($jabatanRows, function ($a, $b) {
+            if ($b['resign'] !== $a['resign']) {
+                return $b['resign'] <=> $a['resign'];
+            }
+            return strcmp($a['name'], $b['name']);
+        });
+        if ($unknownJabatanEntry !== null) {
+            $jabatanRows[] = $unknownJabatanEntry;
+        }
+
+        return [
+            'total_resign' => $totalResign,
+            'filled_reason_count' => $filledReasonCount,
+            'empty_reason_count' => $emptyReasonCount,
+            'reason_clusters' => $reasonClusters,
+            'kebun_distribution' => $kebunRows,
+            'available_resign_years' => $availableResignYears,
+            'default_resign_year' => $defaultResignYear,
+            'monthly_by_year' => $monthlyByYear,
+            'year_totals' => $yearTotals,
+            'parsed_date_count' => $parsedDateCount,
+            'unparsed_date_count' => $unparsedDateCount,
+            'jabatan_distribution' => $jabatanRows,
+        ];
+    }
+
+    /**
+     * Parse tanggal_resign primarily in DD/MM/YYYY format (with safe fallbacks).
+     */
+    private function parseResignDate(?string $raw): ?array
+    {
+        $value = trim((string) ($raw ?? ''));
+        if ($value === '' || $value === '-' || strtolower($value) === 'null') {
+            return null;
+        }
+
+        // Primary format: DD/MM/YYYY or D/M/YYYY (also accept '-' separator)
+        if (preg_match('/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/', $value, $m)) {
+            $day = (int) $m[1];
+            $month = (int) $m[2];
+            $year = (int) $m[3];
+            if ($year >= 1990 && $year <= 2100 && $month >= 1 && $month <= 12 && checkdate($month, $day, $year)) {
+                return ['year' => (string) $year, 'month' => $month];
+            }
+        }
+
+        // Fallback format: YYYY-MM-DD or YYYY/MM/DD
+        if (preg_match('/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/', $value, $m)) {
+            $year = (int) $m[1];
+            $month = (int) $m[2];
+            $day = (int) $m[3];
+            if ($year >= 1990 && $year <= 2100 && $month >= 1 && $month <= 12 && checkdate($month, $day, $year)) {
+                return ['year' => (string) $year, 'month' => $month];
+            }
+        }
+
+        return null;
     }
 }

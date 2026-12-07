@@ -35,7 +35,9 @@ import {
     ChevronLeft,
     ChevronRight,
     Target,
-    Search
+    Search,
+    Calendar,
+    AlertCircle
 } from 'lucide-react';
 import ExcelFilterDropdown from './Components/ExcelFilterDropdown.jsx';
 
@@ -45,6 +47,7 @@ const TABS = [
     { id: 'pendidikan', label: 'Exist Vs Resign : Pendidikan', icon: GraduationCap },
     { id: 'daerah', label: 'Exist Vs Resign : Asal Daerah', icon: MapPin },
     { id: 'jabatan', label: 'Exist Vs Resign : Jabatan', icon: Briefcase },
+    { id: 'resign', label: 'Mandor Resign', icon: UserX },
     { id: 'pendapatan', label: 'Pendapatan Mandor', icon: Wallet },
     { id: 'competency', label: 'Competency Mapping', icon: Target },
     { id: 'usia', label: 'Demografi Usia', icon: Users },
@@ -447,6 +450,13 @@ export default function MonitoringMandorApp() {
                     {activeTab === 'jabatan' && (
                         <TabExistResignJabatan
                             data={data.tab6}
+                            selectedYears={selectedYears}
+                        />
+                    )}
+
+                    {activeTab === 'resign' && (
+                        <TabMandorResign
+                            data={data.tab9}
                             selectedYears={selectedYears}
                         />
                     )}
@@ -2871,6 +2881,573 @@ function TabCompetencyMapping({ data, selectedYears }) {
                         </table>
                     </div>
                 </div>
+            )}
+        </div>
+    );
+}
+
+// -----------------------------------------------------------------------------------------
+// TAB 9: Mandor Resign (Cluster Alasan, Kebun, Tanggal Resign Bulanan 1-12, Jabatan)
+// -----------------------------------------------------------------------------------------
+function TabMandorResign({ data, selectedYears }) {
+    const totalResign = data?.total_resign ?? 0;
+    const filledReasonCount = data?.filled_reason_count ?? 0;
+    const emptyReasonCount = data?.empty_reason_count ?? 0;
+    const reasonClusters = data?.reason_clusters || [];
+    const kebunDistribution = data?.kebun_distribution || [];
+    const availableResignYears = data?.available_resign_years || [];
+    const defaultResignYear = data?.default_resign_year || '';
+    const monthlyByYear = data?.monthly_by_year || {};
+    const yearTotals = data?.year_totals || {};
+    const parsedDateCount = data?.parsed_date_count ?? 0;
+    const unparsedDateCount = data?.unparsed_date_count ?? 0;
+    const jabatanDistribution = data?.jabatan_distribution || [];
+
+    const [selectedResignYear, setSelectedResignYear] = useState(defaultResignYear);
+
+    useEffect(() => {
+        if (!availableResignYears.length) {
+            setSelectedResignYear('');
+            return;
+        }
+        if (!selectedResignYear || !availableResignYears.includes(selectedResignYear)) {
+            setSelectedResignYear(defaultResignYear || availableResignYears[0]);
+        }
+    }, [availableResignYears, defaultResignYear, selectedResignYear]);
+
+    const yearSummaryLabel = selectedYears?.length ? selectedYears.join(', ') : 'Semua Tahun';
+    const topKebun = kebunDistribution[0] || null;
+    const topReason = reasonClusters.find((r) => r.cluster !== 'Belum Diisi') || reasonClusters[0] || null;
+    const populatedReasons = reasonClusters.filter((r) => r.cluster !== 'Belum Diisi');
+    const populatedReasonsCount = populatedReasons.length;
+    const top10Reasons = populatedReasons.slice(0, 10);
+
+    const activeMonthlySeries = useMemo(() => {
+        if (selectedResignYear && monthlyByYear[selectedResignYear]) {
+            return monthlyByYear[selectedResignYear];
+        }
+        const shortNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+        const fullNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+        return shortNames.map((s, idx) => ({
+            month_num: idx + 1,
+            month: `${idx + 1} (${s})`,
+            short_name: s,
+            full_name: fullNames[idx],
+            count: 0,
+            pct: 0,
+        }));
+    }, [selectedResignYear, monthlyByYear]);
+
+    const activeYearTotal = selectedResignYear ? (yearTotals[selectedResignYear] ?? 0) : 0;
+
+    return (
+        <div className="space-y-6">
+            {/* Ringkasan KPI Khusus Mandor Resign */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-xs">
+                    <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Total Mandor Resign</div>
+                    <div className="text-2xl font-extrabold text-rose-600 mt-1 tabular-nums">{totalResign.toLocaleString('id-ID')}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">Angkatan {yearSummaryLabel}</div>
+                </div>
+
+                <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-xs">
+                    <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Alasan Resign Terbanyak</div>
+                    <div className="text-sm font-extrabold text-slate-900 mt-1.5 truncate" title={topReason?.cluster || '-'}>
+                        {topReason ? topReason.cluster : '-'}
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-1">
+                        {topReason ? `${topReason.count} mandor (${topReason.pct}%)` : 'Belum ada data'}
+                    </div>
+                </div>
+
+                <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-xs">
+                    <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Kebun Resign Tertinggi</div>
+                    <div className="text-sm font-extrabold text-slate-900 mt-1.5 truncate" title={topKebun?.kebun || '-'}>
+                        {topKebun ? topKebun.kebun : '-'}
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-1">
+                        {topKebun ? `${topKebun.resign} resign (${topKebun.pct_share}% total)` : 'Belum ada data'}
+                    </div>
+                </div>
+
+                <div className="bg-white p-4 rounded-2xl border border-slate-100 shadow-xs">
+                    <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Kelengkapan Data Resign</div>
+                    <div className="text-sm font-extrabold text-slate-900 mt-1.5 tabular-nums">
+                        {parsedDateCount}/{totalResign} <span className="text-xs font-semibold text-slate-500">Tgl</span> • {filledReasonCount}/{totalResign} <span className="text-xs font-semibold text-slate-500">Alasan</span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-1">Format tanggal DD/MM/YYYY</div>
+                </div>
+            </div>
+
+            {totalResign === 0 ? (
+                <div className="bg-white p-12 rounded-2xl border border-slate-100 shadow-xs text-center space-y-2">
+                    <UserX className="w-8 h-8 text-slate-300 mx-auto" />
+                    <div className="text-sm font-bold text-slate-700">Tidak ada data Mandor Resign pada filter terpilih</div>
+                    <div className="text-xs text-slate-400">Sesuaikan filter Tahun Angkatan atau Region untuk melihat analisis Mandor Resign.</div>
+                </div>
+            ) : (
+                <>
+                    {/* GRID ATAS: 1. Cluster Penyebab Resign & 2. Persentase Perbandingan Antar Kebun */}
+                    <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                        {/* 1. Top 10 Alasan Resign */}
+                        <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-xs space-y-5 flex flex-col">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
+                                <div className="flex items-start gap-2.5">
+                                    <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 mt-0.5">
+                                        <AlertCircle className="w-4 h-4" />
+                                    </div>
+                                    <div>
+                                        <h2 className="text-base font-extrabold text-slate-800 tracking-wide uppercase">
+                                            1. TOP 10 ALASAN RESIGN
+                                        </h2>
+                                        <p className="text-xs text-slate-500">
+                                            10 alasan resign terbanyak dari {populatedReasonsCount} alasan tercatat ({filledReasonCount} terisi, {emptyReasonCount} belum diisi)
+                                        </p>
+                                    </div>
+                                </div>
+                                <span className="px-3 py-1 rounded-full text-xs font-bold border border-rose-200 text-rose-700 bg-rose-50/70 self-start sm:self-center whitespace-nowrap">
+                                    Top {Math.min(10, populatedReasonsCount)} / {populatedReasonsCount} Alasan
+                                </span>
+                            </div>
+
+                            {top10Reasons.length === 0 ? (
+                                <div className="py-12 text-center text-slate-400 text-xs">
+                                    Belum ada data alasan resign yang terisi pada filter aktif.
+                                </div>
+                            ) : (
+                                <div style={{ height: Math.max(240, top10Reasons.length * 40) }}>
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <BarChart
+                                            layout="vertical"
+                                            data={top10Reasons}
+                                            margin={{ top: 5, right: 55, left: 10, bottom: 5 }}
+                                        >
+                                            <CartesianGrid strokeDasharray="3 3" horizontal={false} vertical={true} stroke="#f1f5f9" />
+                                            <XAxis type="number" allowDecimals={false} stroke="#94a3b8" fontSize={11} />
+                                            <YAxis
+                                                type="category"
+                                                dataKey="cluster"
+                                                width={225}
+                                                stroke="#334155"
+                                                fontSize={11}
+                                                fontWeight={600}
+                                                tickLine={false}
+                                                axisLine={false}
+                                                tickFormatter={(val) => (val && val.length > 34 ? `${val.slice(0, 32)}…` : val)}
+                                            />
+                                            <Tooltip
+                                                content={({ active, payload }) => {
+                                                    if (!active || !payload || !payload.length) return null;
+                                                    const item = payload[0].payload;
+                                                    return (
+                                                        <div className="bg-slate-900/95 backdrop-blur-xs text-white p-3 rounded-xl shadow-xl border border-slate-700 text-xs space-y-1.5 max-w-[280px]">
+                                                            <div className="font-bold text-slate-100 border-b border-slate-700 pb-1">{item.cluster}</div>
+                                                            <div className="flex justify-between gap-4 text-slate-300">
+                                                                <span>Jumlah Resign:</span>
+                                                                <span className="font-bold text-rose-400">{item.count} mandor</span>
+                                                            </div>
+                                                            <div className="flex justify-between gap-4 text-slate-300">
+                                                                <span>Proporsi Total Resign:</span>
+                                                                <span className="font-bold text-amber-300">{item.pct}%</span>
+                                                            </div>
+                                                            {item.pct_filled !== null && (
+                                                                <div className="flex justify-between gap-4 text-slate-300">
+                                                                    <span>Dari Alasan Terisi:</span>
+                                                                    <span className="font-bold text-emerald-300">{item.pct_filled}%</span>
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                }}
+                                            />
+                                            <Bar
+                                                dataKey="count"
+                                                name="Jumlah Resign"
+                                                fill="#e11d48"
+                                                radius={[0, 8, 8, 0]}
+                                                barSize={20}
+                                            >
+                                                <LabelList
+                                                    dataKey="count"
+                                                    position="right"
+                                                    formatter={(val) => `${val}`}
+                                                    style={{ fill: '#334155', fontSize: 11, fontWeight: 700 }}
+                                                />
+                                            </Bar>
+                                        </BarChart>
+                                    </ResponsiveContainer>
+                                </div>
+                            )}
+
+                            <div className="pt-2 border-t border-slate-100 overflow-x-auto max-h-[260px] overflow-y-auto mt-auto">
+                                <table className="w-full text-xs text-slate-700 border-collapse">
+                                    <thead className="sticky top-0 z-10">
+                                        <tr className="bg-rose-700 text-white font-bold">
+                                            <th className="px-3 py-2 text-center border border-rose-800 w-10">No</th>
+                                            <th className="px-3 py-2 text-left border border-rose-800">Alasan Resign</th>
+                                            <th className="px-3 py-2 text-center border border-rose-800">Jumlah</th>
+                                            <th className="px-3 py-2 text-center border border-rose-800 whitespace-nowrap">% Total</th>
+                                            <th className="px-3 py-2 text-center border border-rose-800 whitespace-nowrap">% Terisi</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {reasonClusters.map((rc, idx) => (
+                                            <tr key={rc.cluster} className="hover:bg-slate-50 transition-colors">
+                                                <td className="px-3 py-2 text-center border border-slate-200 text-slate-400 font-medium">{idx + 1}</td>
+                                                <td className="px-3 py-2 font-bold border border-slate-200 text-slate-800">{rc.cluster}</td>
+                                                <td className="px-3 py-2 text-center border border-slate-200 font-bold text-rose-600 tabular-nums">{rc.count}</td>
+                                                <td className="px-3 py-2 text-center border border-slate-200 font-bold text-slate-700 tabular-nums">{rc.pct}%</td>
+                                                <td className="px-3 py-2 text-center border border-slate-200 font-semibold text-emerald-700 tabular-nums">
+                                                    {rc.pct_filled !== null ? `${rc.pct_filled}%` : '-'}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        {/* 2. Persentase Perbandingan Antar Kebun */}
+                        <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-xs space-y-5 flex flex-col">
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
+                                <div className="flex items-start gap-2.5">
+                                    <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 mt-0.5">
+                                        <Building2 className="w-4 h-4" />
+                                    </div>
+                                    <div>
+                                        <h2 className="text-base font-extrabold text-slate-800 tracking-wide uppercase">
+                                            2. PERSENTASE PERBANDINGAN ANTAR KEBUN
+                                        </h2>
+                                        <p className="text-xs text-slate-500">
+                                            Proporsi kontribusi mandor resign per kebun penempatan (total 100% dari {totalResign} resign)
+                                        </p>
+                                    </div>
+                                </div>
+                                <span className="px-3 py-1 rounded-full text-xs font-bold border border-amber-200 text-amber-700 bg-amber-50/70 self-start sm:self-center">
+                                    {kebunDistribution.length} Kebun
+                                </span>
+                            </div>
+
+                            <div className="overflow-y-auto max-h-[360px] pr-2">
+                                <div style={{ height: Math.max(240, kebunDistribution.length * 38) }}>
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <BarChart
+                                            layout="vertical"
+                                            data={kebunDistribution}
+                                            margin={{ top: 5, right: 65, left: 10, bottom: 5 }}
+                                        >
+                                            <CartesianGrid strokeDasharray="3 3" horizontal={false} vertical={true} stroke="#f1f5f9" />
+                                            <XAxis
+                                                type="number"
+                                                domain={[0, 'dataMax']}
+                                                tickFormatter={(v) => `${v}%`}
+                                                stroke="#94a3b8"
+                                                fontSize={11}
+                                            />
+                                            <YAxis
+                                                type="category"
+                                                dataKey="kebun"
+                                                width={150}
+                                                stroke="#334155"
+                                                fontSize={11}
+                                                fontWeight={600}
+                                                tickLine={false}
+                                                axisLine={false}
+                                            />
+                                            <Tooltip
+                                                content={({ active, payload }) => {
+                                                    if (!active || !payload || !payload.length) return null;
+                                                    const item = payload[0].payload;
+                                                    return (
+                                                        <div className="bg-slate-900/95 backdrop-blur-xs text-white p-3 rounded-xl shadow-xl border border-slate-700 text-xs space-y-1.5 min-w-[190px]">
+                                                            <div className="font-bold text-slate-100 border-b border-slate-700 pb-1">{item.kebun}</div>
+                                                            <div className="flex justify-between gap-4 text-slate-300">
+                                                                <span>Jumlah Resign:</span>
+                                                                <span className="font-bold text-rose-400">{item.resign} mandor</span>
+                                                            </div>
+                                                            <div className="flex justify-between gap-4 text-slate-300">
+                                                                <span>Kontribusi Resign:</span>
+                                                                <span className="font-bold text-amber-300">{item.pct_share}%</span>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                }}
+                                            />
+                                            <Bar
+                                                dataKey="pct_share"
+                                                name="% Kontribusi Resign"
+                                                fill="#f59e0b"
+                                                radius={[0, 8, 8, 0]}
+                                                barSize={18}
+                                            >
+                                                <LabelList
+                                                    dataKey="pct_share"
+                                                    position="right"
+                                                    formatter={(val) => `${val}%`}
+                                                    style={{ fill: '#334155', fontSize: 11, fontWeight: 700 }}
+                                                />
+                                            </Bar>
+                                        </BarChart>
+                                    </ResponsiveContainer>
+                                </div>
+                            </div>
+
+                            <div className="pt-2 border-t border-slate-100 overflow-x-auto max-h-[260px] overflow-y-auto mt-auto">
+                                <table className="w-full text-xs text-slate-700 border-collapse">
+                                    <thead className="sticky top-0 z-10">
+                                        <tr className="bg-amber-600 text-white font-bold">
+                                            <th className="px-3 py-2 text-center border border-amber-700 w-10">No</th>
+                                            <th className="px-3 py-2 text-left border border-amber-700">Kebun Penempatan</th>
+                                            <th className="px-3 py-2 text-center border border-amber-700">Jumlah Resign</th>
+                                            <th className="px-3 py-2 text-center border border-amber-700">% Kontribusi</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {kebunDistribution.map((kb, idx) => (
+                                            <tr key={kb.kebun} className="hover:bg-slate-50 transition-colors">
+                                                <td className="px-3 py-2 text-center border border-slate-200 text-slate-400 font-medium">{idx + 1}</td>
+                                                <td className="px-3 py-2 font-bold border border-slate-200 text-slate-800 whitespace-nowrap">{kb.kebun}</td>
+                                                <td className="px-3 py-2 text-center border border-slate-200 font-bold text-rose-600 tabular-nums">{kb.resign}</td>
+                                                <td className="px-3 py-2 text-center border border-slate-200 font-bold text-amber-700 bg-amber-50/40 tabular-nums">{kb.pct_share}%</td>
+                                            </tr>
+                                        ))}
+                                        <tr className="bg-[#bfdbfe] font-extrabold text-[#1e3a8a] sticky bottom-0">
+                                            <td colSpan="2" className="px-3 py-2 text-center border border-slate-300">Total Resign</td>
+                                            <td className="px-3 py-2 text-center border border-slate-300 tabular-nums">{totalResign}</td>
+                                            <td className="px-3 py-2 text-center border border-slate-300 tabular-nums">100%</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* 3. Grafik Batang Tanggal Resign Bulanan (1 - 12) + Dropdown Single-Select Tahun */}
+                    <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-xs space-y-5">
+                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+                            <div className="flex items-start gap-2.5">
+                                <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 mt-0.5">
+                                    <Calendar className="w-4 h-4" />
+                                </div>
+                                <div>
+                                    <h2 className="text-base font-extrabold text-slate-800 tracking-wide uppercase">
+                                        3. GRAFIK TANGGAL RESIGN BULANAN (BULAN 1 - 12)
+                                    </h2>
+                                    <p className="text-xs text-slate-500">
+                                        Distribusi bulanan dari kolom <code className="px-1 py-0.5 bg-slate-100 rounded text-[11px]">tanggal_resign</code> (DD/MM/YYYY) • Terbaca {parsedDateCount} data
+                                        {unparsedDateCount > 0 ? ` (${unparsedDateCount} belum terisi/tidak sesuai format)` : ''}
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-3">
+                                {selectedResignYear && (
+                                    <span className="px-3 py-1 rounded-full text-xs font-bold border border-rose-200 text-rose-700 bg-rose-50/70">
+                                        Total {selectedResignYear}: {activeYearTotal} mandor
+                                    </span>
+                                )}
+                                <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5">
+                                    <Filter className="w-3.5 h-3.5 text-rose-600" />
+                                    <label htmlFor="resign-year-select" className="text-xs font-bold text-slate-600 whitespace-nowrap">
+                                        Tahun Resign:
+                                    </label>
+                                    <select
+                                        id="resign-year-select"
+                                        value={selectedResignYear}
+                                        onChange={(e) => setSelectedResignYear(e.target.value)}
+                                        disabled={availableResignYears.length === 0}
+                                        className="bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500 disabled:opacity-50"
+                                    >
+                                        {availableResignYears.length === 0 ? (
+                                            <option value="">Belum ada tanggal</option>
+                                        ) : (
+                                            availableResignYears.map((yr) => (
+                                                <option key={yr} value={yr}>
+                                                    {yr} ({yearTotals[yr] ?? 0} resign)
+                                                </option>
+                                            ))
+                                        )}
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+
+                        {availableResignYears.length === 0 ? (
+                            <div className="py-12 text-center text-slate-400 text-xs">
+                                Belum ada data <code className="px-1 py-0.5 bg-slate-100 rounded">tanggal_resign</code> dengan format <code className="px-1 py-0.5 bg-slate-100 rounded">DD/MM/YYYY</code> pada filter aktif.
+                            </div>
+                        ) : (
+                            <div className="h-[340px] w-full">
+                                <ResponsiveContainer width="100%" height="100%">
+                                    <BarChart
+                                        data={activeMonthlySeries}
+                                        margin={{ top: 24, right: 20, left: 0, bottom: 10 }}
+                                    >
+                                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                                        <XAxis
+                                            dataKey="month"
+                                            stroke="#475569"
+                                            fontSize={11}
+                                            fontWeight={600}
+                                            tickLine={false}
+                                        />
+                                        <YAxis
+                                            allowDecimals={false}
+                                            stroke="#94a3b8"
+                                            fontSize={11}
+                                            label={{ value: 'Jumlah Resign', angle: -90, position: 'insideLeft', style: { fill: '#64748b', fontSize: 11 } }}
+                                        />
+                                        <Tooltip
+                                            content={({ active, payload }) => {
+                                                if (!active || !payload || !payload.length) return null;
+                                                const item = payload[0].payload;
+                                                return (
+                                                    <div className="bg-slate-900/95 backdrop-blur-xs text-white p-3 rounded-xl shadow-xl border border-slate-700 text-xs space-y-1.5 min-w-[200px]">
+                                                        <div className="font-bold text-slate-100 border-b border-slate-700 pb-1">
+                                                            Bulan {item.month_num} ({item.full_name} {selectedResignYear})
+                                                        </div>
+                                                        <div className="flex justify-between gap-4 text-slate-300">
+                                                            <span>Jumlah Resign:</span>
+                                                            <span className="font-bold text-rose-400">{item.count} mandor</span>
+                                                        </div>
+                                                        <div className="flex justify-between gap-4 text-slate-300">
+                                                            <span>Porsi Tahun {selectedResignYear}:</span>
+                                                            <span className="font-bold text-amber-300">{item.pct}%</span>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            }}
+                                        />
+                                        <Bar
+                                            dataKey="count"
+                                            name={`Mandor Resign (${selectedResignYear})`}
+                                            fill="#e11d48"
+                                            radius={[8, 8, 0, 0]}
+                                            maxBarSize={44}
+                                        >
+                                            <LabelList
+                                                dataKey="count"
+                                                position="top"
+                                                formatter={(val) => (val > 0 ? val : '')}
+                                                style={{ fill: '#be123c', fontSize: 11, fontWeight: 700 }}
+                                            />
+                                        </Bar>
+                                    </BarChart>
+                                </ResponsiveContainer>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* 4. Resign Berdasarkan Jabatan (kolom jabatan) */}
+                    <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-xs space-y-5">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
+                            <div className="flex items-start gap-2.5">
+                                <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0 mt-0.5">
+                                    <Briefcase className="w-4 h-4" />
+                                </div>
+                                <div>
+                                    <h2 className="text-base font-extrabold text-slate-800 tracking-wide uppercase">
+                                        4. RESIGN BERDASARKAN JABATAN
+                                    </h2>
+                                    <p className="text-xs text-slate-500">
+                                        Distribusi mandor resign berdasarkan kolom <code className="px-1 py-0.5 bg-slate-100 rounded text-[11px]">jabatan</code> ({totalResign} mandor resign)
+                                    </p>
+                                </div>
+                            </div>
+                            <span className="px-3 py-1 rounded-full text-xs font-bold border border-slate-200 text-slate-700 bg-slate-50 self-start sm:self-center">
+                                {jabatanDistribution.length} Kategori Jabatan
+                            </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                            <div className="lg:col-span-7 overflow-y-auto max-h-[380px] pr-2">
+                                <div style={{ height: Math.max(240, jabatanDistribution.length * 42) }}>
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <BarChart
+                                            layout="vertical"
+                                            data={jabatanDistribution}
+                                            margin={{ top: 5, right: 75, left: 10, bottom: 5 }}
+                                        >
+                                            <CartesianGrid strokeDasharray="3 3" horizontal={false} vertical={true} stroke="#f1f5f9" />
+                                            <XAxis type="number" allowDecimals={false} stroke="#94a3b8" fontSize={11} />
+                                            <YAxis
+                                                type="category"
+                                                dataKey="name"
+                                                width={185}
+                                                stroke="#334155"
+                                                fontSize={11}
+                                                fontWeight={600}
+                                                tickLine={false}
+                                                axisLine={false}
+                                            />
+                                            <Tooltip
+                                                content={({ active, payload }) => {
+                                                    if (!active || !payload || !payload.length) return null;
+                                                    const item = payload[0].payload;
+                                                    return (
+                                                        <div className="bg-slate-900/95 backdrop-blur-xs text-white p-3 rounded-xl shadow-xl border border-slate-700 text-xs space-y-1.5 min-w-[190px]">
+                                                            <div className="font-bold text-slate-100 border-b border-slate-700 pb-1">{item.name}</div>
+                                                            <div className="flex justify-between gap-4 text-slate-300">
+                                                                <span>Jumlah Resign:</span>
+                                                                <span className="font-bold text-rose-400">{item.resign} mandor</span>
+                                                            </div>
+                                                            <div className="flex justify-between gap-4 text-slate-300">
+                                                                <span>Persentase:</span>
+                                                                <span className="font-bold text-amber-300">{item.pct_share}%</span>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                }}
+                                            />
+                                            <Bar
+                                                dataKey="resign"
+                                                name="Mandor Resign"
+                                                fill="#be123c"
+                                                radius={[0, 8, 8, 0]}
+                                                barSize={20}
+                                            >
+                                                <LabelList
+                                                    dataKey="resign"
+                                                    position="right"
+                                                    formatter={(val) => `${val}`}
+                                                    style={{ fill: '#334155', fontSize: 11, fontWeight: 700 }}
+                                                />
+                                            </Bar>
+                                        </BarChart>
+                                    </ResponsiveContainer>
+                                </div>
+                            </div>
+
+                            <div className="lg:col-span-5 overflow-x-auto max-h-[380px] overflow-y-auto">
+                                <table className="w-full text-xs text-slate-700 border-collapse">
+                                    <thead className="sticky top-0 z-10">
+                                        <tr className="bg-rose-800 text-white font-bold">
+                                            <th className="px-3 py-2 text-center border border-rose-900 w-10">No</th>
+                                            <th className="px-3 py-2 text-left border border-rose-900">Jabatan</th>
+                                            <th className="px-3 py-2 text-center border border-rose-900">Resign</th>
+                                            <th className="px-3 py-2 text-center border border-rose-900">%</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {jabatanDistribution.map((jb, idx) => (
+                                            <tr key={jb.name} className="hover:bg-slate-50 transition-colors">
+                                                <td className="px-3 py-2 text-center border border-slate-200 text-slate-400 font-medium">{idx + 1}</td>
+                                                <td className="px-3 py-2 font-bold border border-slate-200 text-slate-800">{jb.name}</td>
+                                                <td className="px-3 py-2 text-center border border-slate-200 font-bold text-rose-600 tabular-nums">{jb.resign}</td>
+                                                <td className="px-3 py-2 text-center border border-slate-200 font-bold text-slate-700 tabular-nums">{jb.pct_share}%</td>
+                                            </tr>
+                                        ))}
+                                        <tr className="bg-[#bfdbfe] font-extrabold text-[#1e3a8a] sticky bottom-0">
+                                            <td colSpan="2" className="px-3 py-2 text-center border border-slate-300">Total</td>
+                                            <td className="px-3 py-2 text-center border border-slate-300 tabular-nums">{totalResign}</td>
+                                            <td className="px-3 py-2 text-center border border-slate-300 tabular-nums">100%</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </>
             )}
         </div>
     );

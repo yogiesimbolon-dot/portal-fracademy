@@ -41,7 +41,8 @@ class MandorController extends Controller
                     ->orWhere('jabatan_saat_ini', 'like', "%{$search}%")
                     ->orWhere('angkatan', 'like', "%{$search}%")
                     ->orWhere('asal_kampus', 'like', "%{$search}%")
-                    ->orWhere('determinate', 'like', "%{$search}%");
+                    ->orWhere('determinate', 'like', "%{$search}%")
+                    ->orWhere('alasan_resign', 'like', "%{$search}%");
             });
         }
 
@@ -71,7 +72,7 @@ class MandorController extends Controller
         // Sorting
         $sortBy = $request->input('sort_by', 'id');
         $sortDirection = $request->input('sort_direction', 'asc');
-        $allowedSort = ['id', 'no', 'nama_lengkap', 'usia', 'asal_rekrut', 'wilayah', 'region', 'wilayah_kerja', 'penempatan', 'kebun_saat_ini', 'jabatan', 'jabatan_saat_ini', 'upah_kerja', 'hke', 'teknis', 'non_teknis', 'pendidikan', 'angkatan', 'tahun_angkatan', 'status', 'tanggal_resign', 'determinate', 'asal_kampus', 'created_at'];
+        $allowedSort = ['id', 'no', 'nama_lengkap', 'usia', 'asal_rekrut', 'wilayah', 'region', 'wilayah_kerja', 'penempatan', 'kebun_saat_ini', 'jabatan', 'jabatan_saat_ini', 'upah_kerja', 'hke', 'teknis', 'non_teknis', 'pendidikan', 'angkatan', 'tahun_angkatan', 'status', 'tanggal_resign', 'alasan_resign', 'determinate', 'asal_kampus', 'created_at'];
 
         if (! in_array($sortBy, $allowedSort)) {
             $sortBy = 'id';
@@ -154,6 +155,7 @@ class MandorController extends Controller
             'tahun_angkatan' => 'nullable|integer|min:1990|max:2100',
             'status' => 'nullable|string|max:100',
             'tanggal_resign' => 'nullable|string|max:100',
+            'alasan_resign' => 'nullable|string',
             'determinate' => 'nullable|string|max:255',
             'asal_kampus' => 'nullable|string|max:255',
             'keterangan' => 'nullable|string',
@@ -302,6 +304,7 @@ class MandorController extends Controller
             'TAHUN ANGKATAN',
             'STATUS',
             'TANGGAL RESIGN',
+            'ALASAN RESIGN',
             'DETERMINATE',
             'ASAL KAMPUS',
             'KETERANGAN',
@@ -338,6 +341,7 @@ class MandorController extends Controller
                 2024,
                 'Aktif',
                 '',
+                '',
                 'PKWT',
                 'SMA Negeri 1 Medan',
                 'Contoh template',
@@ -364,6 +368,7 @@ class MandorController extends Controller
                 2024,
                 'Resign',
                 '2024-10-01',
+                'Mengundurkan diri / Pindah domisili',
                 'PKWTT',
                 'SMK Pertanian Riau',
                 'Contoh template resign',
@@ -410,6 +415,7 @@ class MandorController extends Controller
                 $item->tahun_angkatan ?? '',
                 $item->status ?? '',
                 $item->tanggal_resign ?? '',
+                $item->alasan_resign ?? '',
                 $item->determinate ?? '',
                 $item->asal_kampus ?? '',
                 $item->keterangan ?? '',
@@ -507,6 +513,7 @@ class MandorController extends Controller
             'tahun_angkatan' => ['tahunangkatan', 'tahun', 'thnangkatan', 'thn'],
             'status' => ['status', 'statuskaryawan', 'statusmandor', 'keaktifan'],
             'tanggal_resign' => ['tanggalresign', 'tglresign', 'tanggalresigned', 'tglkeluar', 'tanggalkeluar', 'resigndate'],
+            'alasan_resign' => ['alasanresign', 'alasan', 'alasankeluar', 'reason', 'resignreason', 'penyebabresign', 'sebabresign'],
             'determinate' => ['determinate', 'statusdeterminate', 'determinated', 'pkwt', 'statusikatan'],
             'asal_kampus' => ['asalkampus', 'kampus', 'universitas', 'sekolah', 'asalsekolah', 'univ', 'institusi', 'pendidikanasal'],
             'keterangan' => ['keterangan', 'ket', 'notes', 'catatan', 'remark', 'remarks'],
@@ -631,6 +638,7 @@ class MandorController extends Controller
             }
 
             $tanggalResign = trim((string) ($row[$columnIndices['tanggal_resign'] ?? -1] ?? ''));
+            $alasanResign = trim((string) ($row[$columnIndices['alasan_resign'] ?? -1] ?? ''));
             $determinate = trim((string) ($row[$columnIndices['determinate'] ?? -1] ?? ''));
             $asalKampus = trim((string) ($row[$columnIndices['asal_kampus'] ?? -1] ?? ''));
             $keterangan = trim((string) ($row[$columnIndices['keterangan'] ?? -1] ?? ''));
@@ -657,6 +665,7 @@ class MandorController extends Controller
                 'tahun_angkatan' => $tahunAngkatan,
                 'status' => $status,
                 'tanggal_resign' => $tanggalResign ?: null,
+                'alasan_resign' => $alasanResign ?: null,
                 'determinate' => $determinate ?: null,
                 'asal_kampus' => $asalKampus ?: null,
                 'keterangan' => $keterangan ?: null,

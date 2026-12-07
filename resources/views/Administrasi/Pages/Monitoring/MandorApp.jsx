@@ -100,6 +100,7 @@ const MandorApp = () => {
         tahun_angkatan: '',
         status: 'Aktif',
         tanggal_resign: '',
+        alasan_resign: '',
         determinate: '',
         asal_kampus: '',
         keterangan: '',
@@ -238,6 +239,7 @@ const MandorApp = () => {
             tahun_angkatan: new Date().getFullYear(),
             status: 'Aktif',
             tanggal_resign: '',
+            alasan_resign: '',
             determinate: '',
             asal_kampus: '',
             keterangan: '',
@@ -271,6 +273,7 @@ const MandorApp = () => {
             tahun_angkatan: item.tahun_angkatan || '',
             status: item.status || 'Aktif',
             tanggal_resign: item.tanggal_resign || '',
+            alasan_resign: item.alasan_resign || '',
             determinate: item.determinate || '',
             asal_kampus: item.asal_kampus || '',
             keterangan: item.keterangan || '',
@@ -864,7 +867,8 @@ const MandorApp = () => {
                                 <th className="py-3 px-3">ANGKATAN</th>
                                 <th className="py-3 px-3 text-center">TAHUN</th>
                                 <th className="py-3 px-3 text-center">STATUS</th>
-                                <th className="py-3 px-3">TGL RESIGN</th>
+                                <th className="py-3 px-3 whitespace-nowrap">TGL RESIGN</th>
+                                <th className="py-3 px-3 whitespace-nowrap">ALASAN RESIGN</th>
                                 <th className="py-3 px-3">DETERMINATE</th>
                                 <th className="py-3 px-3">ASAL KAMPUS</th>
                                 <th className="py-3 px-4 text-center w-28">AKSI</th>
@@ -873,7 +877,7 @@ const MandorApp = () => {
                         <tbody className="divide-y divide-gray-100">
                             {loading ? (
                                 <tr>
-                                    <td colSpan="24" className="py-12 text-center text-gray-500">
+                                    <td colSpan="25" className="py-12 text-center text-gray-500">
                                         <div className="flex items-center justify-center gap-2">
                                             <RefreshCw className="w-5 h-5 animate-spin text-[#4B6A34]" />
                                             <span>Memuat data mandor...</span>
@@ -882,7 +886,7 @@ const MandorApp = () => {
                                 </tr>
                             ) : data.length === 0 ? (
                                 <tr>
-                                    <td colSpan="24" className="py-12 text-center text-gray-400">
+                                    <td colSpan="25" className="py-12 text-center text-gray-400">
                                         <div className="flex flex-col items-center justify-center gap-2">
                                             <AlertCircle className="w-8 h-8 text-gray-300" />
                                             <p className="font-semibold text-gray-600">Tidak ada data Mandor yang ditemukan.</p>
@@ -971,6 +975,9 @@ const MandorApp = () => {
                                             </td>
                                             <td className="py-3 px-3 text-gray-500 whitespace-nowrap">
                                                 {item.tanggal_resign || '-'}
+                                            </td>
+                                            <td className="py-3 px-3 text-gray-600 max-w-[220px] truncate" title={item.alasan_resign || ''}>
+                                                {item.alasan_resign || '-'}
                                             </td>
                                             <td className="py-3 px-3 text-gray-600 whitespace-nowrap">
                                                 {item.determinate || '-'}
@@ -1430,6 +1437,20 @@ const MandorApp = () => {
                                 </div>
                             </div>
 
+                            {/* Alasan Resign */}
+                            <div>
+                                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                                    Alasan Resign (opsional)
+                                </label>
+                                <textarea
+                                    rows="2"
+                                    value={formData.alasan_resign}
+                                    onChange={(e) => setFormData({ ...formData, alasan_resign: e.target.value })}
+                                    placeholder="Contoh: Mengundurkan diri / Pindah domisili"
+                                    className="w-full px-3.5 py-2 text-sm border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#4B6A34]/20 focus:border-[#4B6A34]"
+                                />
+                            </div>
+
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 {/* Determinate */}
                                 <div>
@@ -1533,6 +1554,10 @@ const MandorApp = () => {
                                 <div>
                                     <span className="text-gray-400 block text-[10px] uppercase font-bold">Tanggal Resign</span>
                                     <span className="font-medium text-gray-800">{selectedItem.tanggal_resign || '-'}</span>
+                                </div>
+                                <div className="col-span-2">
+                                    <span className="text-gray-400 block text-[10px] uppercase font-bold">Alasan Resign</span>
+                                    <span className="font-medium text-gray-800">{selectedItem.alasan_resign || '-'}</span>
                                 </div>
                             </div>
 
@@ -1646,7 +1671,7 @@ const MandorApp = () => {
                                 </div>
                                 <div>
                                     <h2 className="text-base font-bold text-gray-900">Import Data dari Excel / CSV</h2>
-                                    <p className="text-xs text-gray-400">Mendukung file .xlsx, .xls, atau .csv (24 kolom master)</p>
+                                    <p className="text-xs text-gray-400">Mendukung file .xlsx, .xls, atau .csv (25 kolom master)</p>
                                 </div>
                             </div>
                             <button

@@ -36,6 +36,7 @@ class Mandor extends Model
         'tahun_angkatan',
         'status',
         'tanggal_resign',
+        'alasan_resign',
         'determinate',
         'asal_kampus',
         'keterangan',
