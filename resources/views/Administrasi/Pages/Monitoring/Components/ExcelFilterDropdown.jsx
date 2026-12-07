@@ -22,6 +22,7 @@ export default function ExcelFilterDropdown({
     singleSelect = false,
     buttonVariant = 'default', // 'default' | 'compact' | 'chart'
     align = 'left', // 'left' | 'right'
+    searchPlaceholder = 'Cari tahun / nilai...',
 }) {
     const [isOpen, setIsOpen] = useState(false);
     const [searchTerm, setSearchTerm] = useState('');
@@ -251,7 +252,7 @@ export default function ExcelFilterDropdown({
                                 type="text"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                placeholder="Cari tahun / nilai..."
+                                placeholder={searchPlaceholder}
                                 className="w-full pl-8 pr-7 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs focus:bg-white focus:outline-none focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600 transition-all placeholder:text-slate-400"
                             />
                             {searchTerm && (

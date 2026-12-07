@@ -2894,6 +2894,7 @@ function TabMandorResign({ data, selectedYears }) {
     const filledReasonCount = data?.filled_reason_count ?? 0;
     const emptyReasonCount = data?.empty_reason_count ?? 0;
     const reasonClusters = data?.reason_clusters || [];
+    const reasonByPenempatan = data?.reason_by_penempatan || {};
     const kebunDistribution = data?.kebun_distribution || [];
     const availableResignYears = data?.available_resign_years || [];
     const defaultResignYear = data?.default_resign_year || '';
@@ -2904,6 +2905,27 @@ function TabMandorResign({ data, selectedYears }) {
     const jabatanDistribution = data?.jabatan_distribution || [];
 
     const [selectedResignYear, setSelectedResignYear] = useState(defaultResignYear);
+    const [selectedPenempatan, setSelectedPenempatan] = useState(null);
+
+    const availablePenempatan = useMemo(
+        () => kebunDistribution.map((k) => k.kebun),
+        [kebunDistribution]
+    );
+
+    useEffect(() => {
+        if (!availablePenempatan.length) {
+            setSelectedPenempatan(null);
+            return;
+        }
+        setSelectedPenempatan((prev) => {
+            if (prev === null) return null;
+            const kept = prev.filter((p) => availablePenempatan.includes(p));
+            if (kept.length === 0 || kept.length === availablePenempatan.length) {
+                return null;
+            }
+            return kept;
+        });
+    }, [availablePenempatan]);
 
     useEffect(() => {
         if (!availableResignYears.length) {
@@ -2918,7 +2940,106 @@ function TabMandorResign({ data, selectedYears }) {
     const yearSummaryLabel = selectedYears?.length ? selectedYears.join(', ') : 'Semua Tahun';
     const topKebun = kebunDistribution[0] || null;
     const topReason = reasonClusters.find((r) => r.cluster !== 'Belum Diisi') || reasonClusters[0] || null;
-    const populatedReasons = reasonClusters.filter((r) => r.cluster !== 'Belum Diisi');
+
+    const isPenempatanFiltered =
+        selectedPenempatan !== null &&
+        selectedPenempatan.length > 0 &&
+        selectedPenempatan.length < availablePenempatan.length;
+
+    const activeReasonStats = useMemo(() => {
+        if (!isPenempatanFiltered) {
+            return {
+                totalResign,
+                filledReasonCount,
+                emptyReasonCount,
+                reasonClusters,
+            };
+        }
+
+        if (selectedPenempatan.length === 1) {
+            const single = reasonByPenempatan[selectedPenempatan[0]];
+            if (single) {
+                return {
+                    totalResign: single.total_resign ?? 0,
+                    filledReasonCount: single.filled_reason_count ?? 0,
+                    emptyReasonCount: single.empty_reason_count ?? 0,
+                    reasonClusters: single.reason_clusters || [],
+                };
+            }
+        }
+
+        let sumTotal = 0;
+        let sumFilled = 0;
+        let sumEmpty = 0;
+        const merged = new Map();
+
+        selectedPenempatan.forEach((p) => {
+            const entry = reasonByPenempatan[p];
+            if (!entry) return;
+            sumTotal += entry.total_resign ?? 0;
+            sumFilled += entry.filled_reason_count ?? 0;
+            sumEmpty += entry.empty_reason_count ?? 0;
+
+            (entry.reason_clusters || []).forEach((rc) => {
+                const mapKey = rc.key || rc.cluster;
+                const existing = merged.get(mapKey);
+                if (existing) {
+                    existing.count += rc.count;
+                } else {
+                    merged.set(mapKey, {
+                        key: mapKey,
+                        cluster: rc.cluster,
+                        count: rc.count,
+                    });
+                }
+            });
+        });
+
+        let belumDiisi = null;
+        const list = [];
+        merged.forEach((item) => {
+            const isEmpty = item.key === '__belum_diisi__' || item.cluster === 'Belum Diisi';
+            const formatted = {
+                key: item.key,
+                cluster: item.cluster,
+                count: item.count,
+                pct: sumTotal > 0 ? Number(((item.count / sumTotal) * 100).toFixed(1)) : 0,
+                pct_filled: !isEmpty && sumFilled > 0 ? Number(((item.count / sumFilled) * 100).toFixed(1)) : null,
+            };
+            if (isEmpty) {
+                belumDiisi = formatted;
+            } else {
+                list.push(formatted);
+            }
+        });
+
+        list.sort((a, b) => {
+            if (b.count !== a.count) return b.count - a.count;
+            return a.cluster.localeCompare(b.cluster);
+        });
+        if (belumDiisi) {
+            list.push(belumDiisi);
+        }
+
+        return {
+            totalResign: sumTotal,
+            filledReasonCount: sumFilled,
+            emptyReasonCount: sumEmpty,
+            reasonClusters: list,
+        };
+    }, [
+        isPenempatanFiltered,
+        selectedPenempatan,
+        reasonByPenempatan,
+        totalResign,
+        filledReasonCount,
+        emptyReasonCount,
+        reasonClusters,
+    ]);
+
+    const populatedReasons = activeReasonStats.reasonClusters.filter(
+        (r) => r.key !== '__belum_diisi__' && r.cluster !== 'Belum Diisi'
+    );
     const populatedReasonsCount = populatedReasons.length;
     const top10Reasons = populatedReasons.slice(0, 10);
 
@@ -2991,23 +3112,76 @@ function TabMandorResign({ data, selectedYears }) {
                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
                         {/* 1. Top 10 Alasan Resign */}
                         <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-xs space-y-5 flex flex-col">
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-4">
-                                <div className="flex items-start gap-2.5">
-                                    <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 mt-0.5">
-                                        <AlertCircle className="w-4 h-4" />
+                            <div className="flex flex-col gap-3 border-b border-slate-100 pb-4">
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                    <div className="flex items-start gap-2.5">
+                                        <div className="w-8 h-8 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 mt-0.5">
+                                            <AlertCircle className="w-4 h-4" />
+                                        </div>
+                                        <div>
+                                            <h2 className="text-base font-extrabold text-slate-800 tracking-wide uppercase">
+                                                1. TOP 10 ALASAN RESIGN
+                                            </h2>
+                                            <p className="text-xs text-slate-500">
+                                                10 alasan resign terbanyak dari {populatedReasonsCount} alasan tercatat ({activeReasonStats.filledReasonCount} terisi, {activeReasonStats.emptyReasonCount} belum diisi)
+                                            </p>
+                                        </div>
                                     </div>
-                                    <div>
-                                        <h2 className="text-base font-extrabold text-slate-800 tracking-wide uppercase">
-                                            1. TOP 10 ALASAN RESIGN
-                                        </h2>
-                                        <p className="text-xs text-slate-500">
-                                            10 alasan resign terbanyak dari {populatedReasonsCount} alasan tercatat ({filledReasonCount} terisi, {emptyReasonCount} belum diisi)
-                                        </p>
-                                    </div>
+                                    <span className="px-3 py-1 rounded-full text-xs font-bold border border-rose-200 text-rose-700 bg-rose-50/70 self-start sm:self-center whitespace-nowrap">
+                                        Top {Math.min(10, populatedReasonsCount)} / {populatedReasonsCount} Alasan
+                                    </span>
                                 </div>
-                                <span className="px-3 py-1 rounded-full text-xs font-bold border border-rose-200 text-rose-700 bg-rose-50/70 self-start sm:self-center whitespace-nowrap">
-                                    Top {Math.min(10, populatedReasonsCount)} / {populatedReasonsCount} Alasan
-                                </span>
+
+                                {availablePenempatan.length > 0 && (
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <ExcelFilterDropdown
+                                                label="Penempatan"
+                                                items={kebunDistribution.map((k) => ({
+                                                    id: k.kebun,
+                                                    label: k.kebun,
+                                                    count: k.resign,
+                                                }))}
+                                                selected={selectedPenempatan ?? availablePenempatan}
+                                                onApply={(next) => {
+                                                    if (!next || next.length === 0 || next.length === availablePenempatan.length) {
+                                                        setSelectedPenempatan(null);
+                                                    } else {
+                                                        setSelectedPenempatan(next);
+                                                    }
+                                                }}
+                                                buttonVariant="chart"
+                                                searchPlaceholder="Cari penempatan..."
+                                            />
+                                            {isPenempatanFiltered && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setSelectedPenempatan(null)}
+                                                    className="px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 rounded-lg transition-colors border border-rose-200"
+                                                >
+                                                    Semua Penempatan
+                                                </button>
+                                            )}
+                                        </div>
+                                        {isPenempatanFiltered && (
+                                            <div className="flex flex-wrap items-center gap-1">
+                                                {selectedPenempatan.slice(0, 3).map((p) => (
+                                                    <span
+                                                        key={p}
+                                                        className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-50 text-rose-800 border border-rose-200"
+                                                    >
+                                                        {p}
+                                                    </span>
+                                                ))}
+                                                {selectedPenempatan.length > 3 && (
+                                                    <span className="text-[11px] font-semibold text-slate-500">
+                                                        +{selectedPenempatan.length - 3} lainnya
+                                                    </span>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
                             </div>
 
                             {top10Reasons.length === 0 ? (
@@ -3091,8 +3265,8 @@ function TabMandorResign({ data, selectedYears }) {
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        {reasonClusters.map((rc, idx) => (
-                                            <tr key={rc.cluster} className="hover:bg-slate-50 transition-colors">
+                                        {activeReasonStats.reasonClusters.map((rc, idx) => (
+                                            <tr key={rc.key || rc.cluster} className="hover:bg-slate-50 transition-colors">
                                                 <td className="px-3 py-2 text-center border border-slate-200 text-slate-400 font-medium">{idx + 1}</td>
                                                 <td className="px-3 py-2 font-bold border border-slate-200 text-slate-800">{rc.cluster}</td>
                                                 <td className="px-3 py-2 text-center border border-slate-200 font-bold text-rose-600 tabular-nums">{rc.count}</td>

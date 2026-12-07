@@ -1307,6 +1307,7 @@ class MonitoringMandorController extends Controller
         $reasonBuckets = [];
         $filledReasonCount = 0;
         $emptyReasonCount = 0;
+        $penempatanStats = [];
 
         // 2. Kontribusi Resign per Kebun (penempatan)
         $kebunCounts = [];
@@ -1349,6 +1350,31 @@ class MonitoringMandorController extends Controller
             }
             $kebunCounts[$kebunName] = ($kebunCounts[$kebunName] ?? 0) + 1;
 
+            // --- 1b. Alasan Resign per Penempatan ---
+            if (! isset($penempatanStats[$kebunName])) {
+                $penempatanStats[$kebunName] = [
+                    'total_resign' => 0,
+                    'filled_reason_count' => 0,
+                    'empty_reason_count' => 0,
+                    'reason_buckets' => [],
+                ];
+            }
+            $penempatanStats[$kebunName]['total_resign']++;
+            if ($reasonKey === '__belum_diisi__') {
+                $penempatanStats[$kebunName]['empty_reason_count']++;
+            } else {
+                $penempatanStats[$kebunName]['filled_reason_count']++;
+            }
+            if (! isset($penempatanStats[$kebunName]['reason_buckets'][$reasonKey])) {
+                $penempatanStats[$kebunName]['reason_buckets'][$reasonKey] = [
+                    'count' => 0,
+                    'labels' => [],
+                ];
+            }
+            $penempatanStats[$kebunName]['reason_buckets'][$reasonKey]['count']++;
+            $penempatanStats[$kebunName]['reason_buckets'][$reasonKey]['labels'][$displayLabel] =
+                ($penempatanStats[$kebunName]['reason_buckets'][$reasonKey]['labels'][$displayLabel] ?? 0) + 1;
+
             // --- 3. Tanggal Resign (DD/MM/YYYY) ---
             $parsed = $this->parseResignDate($rec->tanggal_resign ?? null);
             if ($parsed !== null) {
@@ -1372,34 +1398,33 @@ class MonitoringMandorController extends Controller
         }
 
         // Format 1: Semua Alasan Resign (diurutkan terbanyak -> tersedikit, Belum Diisi di akhir)
-        $reasonClusters = [];
-        $belumDiisiEntry = null;
+        $canonicalReasonLabels = [];
         foreach ($reasonBuckets as $reasonKey => $bucket) {
-            arsort($bucket['labels']);
-            $primaryLabel = (string) array_key_first($bucket['labels']);
-            $cnt = $bucket['count'];
-            $isEmpty = ($reasonKey === '__belum_diisi__');
-            $entry = [
-                'cluster' => $primaryLabel,
-                'count' => $cnt,
-                'pct' => $totalResign > 0 ? round(($cnt / $totalResign) * 100, 1) : 0,
-                'pct_filled' => (! $isEmpty && $filledReasonCount > 0) ? round(($cnt / $filledReasonCount) * 100, 1) : null,
-            ];
-
-            if ($isEmpty) {
-                $belumDiisiEntry = $entry;
-            } else {
-                $reasonClusters[] = $entry;
-            }
+            $labels = $bucket['labels'];
+            arsort($labels);
+            $canonicalReasonLabels[$reasonKey] = (string) array_key_first($labels);
         }
-        usort($reasonClusters, function ($a, $b) {
-            if ($b['count'] !== $a['count']) {
-                return $b['count'] <=> $a['count'];
-            }
-            return strcmp($a['cluster'], $b['cluster']);
-        });
-        if ($belumDiisiEntry !== null) {
-            $reasonClusters[] = $belumDiisiEntry;
+
+        $reasonClusters = $this->buildReasonClusters(
+            $reasonBuckets,
+            $totalResign,
+            $filledReasonCount,
+            $canonicalReasonLabels
+        );
+
+        $reasonByPenempatan = [];
+        foreach ($penempatanStats as $kebunName => $pStat) {
+            $reasonByPenempatan[$kebunName] = [
+                'total_resign' => $pStat['total_resign'],
+                'filled_reason_count' => $pStat['filled_reason_count'],
+                'empty_reason_count' => $pStat['empty_reason_count'],
+                'reason_clusters' => $this->buildReasonClusters(
+                    $pStat['reason_buckets'],
+                    $pStat['total_resign'],
+                    $pStat['filled_reason_count'],
+                    $canonicalReasonLabels
+                ),
+            ];
         }
 
         // Format 2: Kebun Share (%)
@@ -1486,6 +1511,7 @@ class MonitoringMandorController extends Controller
             'filled_reason_count' => $filledReasonCount,
             'empty_reason_count' => $emptyReasonCount,
             'reason_clusters' => $reasonClusters,
+            'reason_by_penempatan' => $reasonByPenempatan,
             'kebun_distribution' => $kebunRows,
             'available_resign_years' => $availableResignYears,
             'default_resign_year' => $defaultResignYear,
@@ -1495,6 +1521,53 @@ class MonitoringMandorController extends Controller
             'unparsed_date_count' => $unparsedDateCount,
             'jabatan_distribution' => $jabatanRows,
         ];
+    }
+
+    /**
+     * Format and sort reason buckets into ordered clusters (keeping "Belum Diisi" last).
+     */
+    private function buildReasonClusters(array $reasonBuckets, int $totalResign, int $filledReasonCount, array $canonicalLabels = []): array
+    {
+        $reasonClusters = [];
+        $belumDiisiEntry = null;
+
+        foreach ($reasonBuckets as $reasonKey => $bucket) {
+            $primaryLabel = $canonicalLabels[$reasonKey] ?? null;
+            if ($primaryLabel === null) {
+                $labels = $bucket['labels'];
+                arsort($labels);
+                $primaryLabel = (string) array_key_first($labels);
+            }
+
+            $cnt = $bucket['count'];
+            $isEmpty = ($reasonKey === '__belum_diisi__');
+            $entry = [
+                'key' => $reasonKey,
+                'cluster' => $primaryLabel,
+                'count' => $cnt,
+                'pct' => $totalResign > 0 ? round(($cnt / $totalResign) * 100, 1) : 0,
+                'pct_filled' => (! $isEmpty && $filledReasonCount > 0) ? round(($cnt / $filledReasonCount) * 100, 1) : null,
+            ];
+
+            if ($isEmpty) {
+                $belumDiisiEntry = $entry;
+            } else {
+                $reasonClusters[] = $entry;
+            }
+        }
+
+        usort($reasonClusters, function ($a, $b) {
+            if ($b['count'] !== $a['count']) {
+                return $b['count'] <=> $a['count'];
+            }
+            return strcmp($a['cluster'], $b['cluster']);
+        });
+
+        if ($belumDiisiEntry !== null) {
+            $reasonClusters[] = $belumDiisiEntry;
+        }
+
+        return $reasonClusters;
     }
 
     /**
