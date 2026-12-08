@@ -1817,8 +1817,6 @@ const WILAYAH_KERJA_COLORS = [
 ];
 
 function TabPendapatanMandor({ data, selectedYears }) {
-    if (!data) return null;
-
     const {
         kebun_list = [],
         jabatan_list = [],
@@ -1830,16 +1828,117 @@ function TabPendapatanMandor({ data, selectedYears }) {
         chart_data = [],
         wilayah_kerja_list = [],
         jabatan_wilayah_chart_data = [],
-    } = data;
+    } = data || {};
 
     const yearSummaryLabel = selectedYears?.length ? selectedYears.join(', ') : '-';
 
     const [jabatanPage, setJabatanPage] = useState(1);
     const JABATAN_PER_PAGE = 8;
+    const [heatmapEnabled, setHeatmapEnabled] = useState(true);
+    const neutralBandPct = 0.1; // 10% di bawah rata-rata sebagai zona putih netral
 
     useEffect(() => {
         setJabatanPage(1);
     }, [jabatan_wilayah_chart_data]);
+
+    // Hitung statistik keseluruhan (avg, min, max) dari seluruh sel Kebun x Jabatan untuk heatmap global
+    const globalHeatmapStats = useMemo(() => {
+        const allVals = [];
+        matrix.forEach((row) => {
+            jabatan_list.forEach((jab) => {
+                const cell = row.jabatan?.[jab];
+                if (cell && cell.avg_upah !== null && cell.count > 0) {
+                    allVals.push(Number(cell.avg_upah));
+                }
+            });
+        });
+
+        const kebunAvgs = matrix
+            .map((r) => (r.avg_upah !== null && r.count > 0 ? Number(r.avg_upah) : null))
+            .filter((v) => v !== null);
+        const wkVals = [];
+        wilayah_kerja_matrix.forEach((wkRow) => {
+            jabatan_list.forEach((jab) => {
+                const cell = wkRow.jabatan?.[jab];
+                if (cell && cell.avg_upah !== null && cell.count > 0) {
+                    wkVals.push(Number(cell.avg_upah));
+                }
+            });
+            if (wkRow.avg_upah !== null && wkRow.count > 0) {
+                wkVals.push(Number(wkRow.avg_upah));
+            }
+        });
+        const combinedVals = [...allVals, ...kebunAvgs, ...wkVals];
+
+        const backendOverallAvg = overall?.avg_upah;
+        const computedAvg = allVals.length > 0 ? allVals.reduce((a, b) => a + b, 0) / allVals.length : null;
+
+        return {
+            avg: backendOverallAvg !== null && backendOverallAvg !== undefined ? Number(backendOverallAvg) : computedAvg,
+            min: combinedVals.length > 0 ? Math.min(...combinedVals) : null,
+            max: combinedVals.length > 0 ? Math.max(...combinedVals) : null,
+        };
+    }, [matrix, wilayah_kerja_matrix, jabatan_list, overall]);
+
+    const lerpRgb = (c1, c2, t) => {
+        const clamped = Math.min(1, Math.max(0, t));
+        const r = Math.round(c1[0] + (c2[0] - c1[0]) * clamped);
+        const g = Math.round(c1[1] + (c2[1] - c1[1]) * clamped);
+        const b = Math.round(c1[2] + (c2[2] - c1[2]) * clamped);
+        return `rgb(${r}, ${g}, ${b})`;
+    };
+
+    const getHeatmapCellMeta = (val, stat) => {
+        if (!heatmapEnabled || val === null || val === undefined || !stat || !stat.avg || stat.avg <= 0) {
+            return {
+                tdStyle: undefined,
+                primaryClass: 'text-slate-800',
+                subClass: 'text-slate-400',
+                tooltipText: undefined,
+            };
+        }
+
+        const num = Number(val);
+        const avg = Number(stat.avg);
+        const min = stat.min !== null ? Number(stat.min) : avg;
+        const max = stat.max !== null ? Number(stat.max) : avg;
+        const diffRatio = (num - avg) / avg;
+        const diffPctLabel = `${diffRatio >= 0 ? '+' : ''}${(diffRatio * 100).toFixed(1)}%`;
+
+        if (diffRatio > 0) {
+            const t = max > avg ? Math.min(1, Math.max(0, (num - avg) / (max - avg))) : 0.45;
+            // Hijau muda (#dcfce7) -> Hijau tua (#15803d)
+            const bg = lerpRgb([220, 252, 231], [21, 128, 61], t);
+            const isDark = t >= 0.55;
+            return {
+                tdStyle: { backgroundColor: bg },
+                primaryClass: isDark ? 'text-white' : 'text-emerald-950',
+                subClass: isDark ? 'text-emerald-100' : 'text-emerald-800',
+                tooltipText: `Di atas rata-rata keseluruhan (${diffPctLabel} dari ${formatRupiah(avg)})`,
+            };
+        }
+
+        if (diffRatio >= -neutralBandPct) {
+            return {
+                tdStyle: { backgroundColor: '#ffffff' },
+                primaryClass: 'text-slate-800',
+                subClass: 'text-slate-500',
+                tooltipText: `Netral (${diffPctLabel} dari ${formatRupiah(avg)}, batas -${Math.round(neutralBandPct * 100)}%)`,
+            };
+        }
+
+        const lowerStart = avg * (1 - neutralBandPct);
+        const t = min < lowerStart ? Math.min(1, Math.max(0, (lowerStart - num) / (lowerStart - min))) : 0.45;
+        // Merah muda (#fee2e2) -> Merah tua (#b91c1c)
+        const bg = lerpRgb([254, 226, 226], [185, 28, 28], t);
+        const isDark = t >= 0.55;
+        return {
+            tdStyle: { backgroundColor: bg },
+            primaryClass: isDark ? 'text-white' : 'text-rose-950',
+            subClass: isDark ? 'text-rose-100' : 'text-rose-800',
+            tooltipText: `Di bawah batas toleransi (${diffPctLabel} dari ${formatRupiah(avg)})`,
+        };
+    };
 
     const totalJabatanItems = jabatan_wilayah_chart_data.length;
     const totalJabatanPages = Math.max(1, Math.ceil(totalJabatanItems / JABATAN_PER_PAGE));
@@ -1878,6 +1977,8 @@ function TabPendapatanMandor({ data, selectedYears }) {
     }, 0);
     const { yMax: wilayahYMax, ticks: wilayahYTicks } = buildMillionAxis(maxWilayahAvg);
 
+    if (!data) return null;
+
     const formatFullRupiahTick = (val) => {
         const num = Number(val);
         if (Number.isNaN(num)) return '0';
@@ -1915,6 +2016,43 @@ function TabPendapatanMandor({ data, selectedYears }) {
                     </div>
                 </div>
 
+                {/* Bar Legenda & Kontrol Heatmap 3 Warna */}
+                {matrix.length > 0 && jabatan_list.length > 0 && (
+                    <div className="px-5 py-2.5 bg-slate-50/80 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-3">
+                            <span className="font-bold text-slate-600">
+                                Heatmap (vs Rata-Rata Keseluruhan{globalHeatmapStats.avg ? `: ${formatRupiah(Math.round(globalHeatmapStats.avg))}` : ''}):
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                                <span className="inline-block w-3.5 h-3.5 rounded-xs border border-rose-700" style={{ backgroundColor: '#b91c1c' }} />
+                                <span className="inline-block w-3.5 h-3.5 rounded-xs border border-rose-300" style={{ backgroundColor: '#fee2e2' }} />
+                                <span className="text-rose-800 font-semibold">&lt; -10%</span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                                <span className="inline-block w-3.5 h-3.5 rounded-xs border border-slate-300 bg-white" />
+                                <span className="text-slate-700 font-semibold">Netral (-10% s/d Rata-Rata)</span>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                                <span className="inline-block w-3.5 h-3.5 rounded-xs border border-emerald-300" style={{ backgroundColor: '#dcfce7' }} />
+                                <span className="inline-block w-3.5 h-3.5 rounded-xs border border-emerald-700" style={{ backgroundColor: '#15803d' }} />
+                                <span className="text-emerald-800 font-semibold">&gt; Rata-Rata</span>
+                            </div>
+                        </div>
+
+                        <div className="flex items-center gap-3">
+                            <label className="inline-flex items-center gap-1.5 cursor-pointer select-none font-semibold text-slate-700">
+                                <input
+                                    type="checkbox"
+                                    checked={heatmapEnabled}
+                                    onChange={(e) => setHeatmapEnabled(e.target.checked)}
+                                    className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                                />
+                                <span>Aktifkan Heatmap</span>
+                            </label>
+                        </div>
+                    </div>
+                )}
+
                 {matrix.length === 0 || jabatan_list.length === 0 ? (
                     <div className="py-12 px-6 text-center text-slate-400 text-xs">
                         Belum ada data upah kerja dan jabatan saat ini untuk Mandor pada filter yang dipilih.
@@ -1949,17 +2087,22 @@ function TabPendapatanMandor({ data, selectedYears }) {
                                         {jabatan_list.map((jab) => {
                                             const cell = row.jabatan?.[jab];
                                             const hasVal = cell && cell.avg_upah !== null && cell.count > 0;
+                                            const hm = hasVal
+                                                ? getHeatmapCellMeta(cell.avg_upah, globalHeatmapStats)
+                                                : { tdStyle: undefined, primaryClass: 'text-slate-800', subClass: 'text-slate-400', tooltipText: undefined };
                                             return (
                                                 <td
                                                     key={jab}
-                                                    className="px-3 py-2 text-right border border-slate-200 whitespace-nowrap tabular-nums"
+                                                    style={hm.tdStyle}
+                                                    title={hm.tooltipText}
+                                                    className="px-3 py-2 text-right border border-slate-200 whitespace-nowrap tabular-nums transition-colors"
                                                 >
                                                     {hasVal ? (
                                                         <div>
-                                                            <div className="font-semibold text-slate-800">
+                                                            <div className={`font-semibold ${hm.primaryClass}`}>
                                                                 {formatRupiah(cell.avg_upah)}
                                                             </div>
-                                                            <div className="text-[10px] text-slate-400">
+                                                            <div className={`text-[10px] ${hm.subClass}`}>
                                                                 {cell.count} mandor
                                                             </div>
                                                         </div>
@@ -1969,20 +2112,34 @@ function TabPendapatanMandor({ data, selectedYears }) {
                                                 </td>
                                             );
                                         })}
-                                        <td className="px-4 py-2 text-right border border-slate-200 bg-teal-50/50 whitespace-nowrap tabular-nums">
-                                            {row.avg_upah !== null ? (
-                                                <div>
-                                                    <div className="font-bold text-teal-900">
-                                                        {formatRupiah(row.avg_upah)}
-                                                    </div>
-                                                    <div className="text-[10px] text-teal-700/70">
-                                                        {row.count} mandor
-                                                    </div>
-                                                </div>
-                                            ) : (
-                                                <span className="text-slate-300">-</span>
-                                            )}
-                                        </td>
+                                        {(() => {
+                                            const hasRowAvg = row.avg_upah !== null && row.count > 0;
+                                            const hmRow = hasRowAvg
+                                                ? getHeatmapCellMeta(row.avg_upah, globalHeatmapStats)
+                                                : { tdStyle: undefined, primaryClass: 'text-teal-900', subClass: 'text-teal-700/70', tooltipText: undefined };
+                                            return (
+                                                <td
+                                                    style={hmRow.tdStyle}
+                                                    title={hmRow.tooltipText}
+                                                    className={`px-4 py-2 text-right border border-slate-200 whitespace-nowrap tabular-nums transition-colors ${
+                                                        !heatmapEnabled || !hasRowAvg ? 'bg-teal-50/50' : ''
+                                                    }`}
+                                                >
+                                                    {row.avg_upah !== null ? (
+                                                        <div>
+                                                            <div className={`font-bold ${heatmapEnabled && hasRowAvg ? hmRow.primaryClass : 'text-teal-900'}`}>
+                                                                {formatRupiah(row.avg_upah)}
+                                                            </div>
+                                                            <div className={`text-[10px] ${heatmapEnabled && hasRowAvg ? hmRow.subClass : 'text-teal-700/70'}`}>
+                                                                {row.count} mandor
+                                                            </div>
+                                                        </div>
+                                                    ) : (
+                                                        <span className="text-slate-300">-</span>
+                                                    )}
+                                                </td>
+                                            );
+                                        })()}
                                     </tr>
                                 ))}
                                 {wilayah_kerja_matrix.length > 0 && (
@@ -2003,17 +2160,22 @@ function TabPendapatanMandor({ data, selectedYears }) {
                                                 {jabatan_list.map((jab) => {
                                                     const cell = wkRow.jabatan?.[jab];
                                                     const hasVal = cell && cell.avg_upah !== null && cell.count > 0;
+                                                    const hm = hasVal
+                                                        ? getHeatmapCellMeta(cell.avg_upah, globalHeatmapStats)
+                                                        : { tdStyle: undefined, primaryClass: 'text-slate-800', subClass: 'text-orange-700/80', tooltipText: undefined };
                                                     return (
                                                         <td
                                                             key={jab}
-                                                            className="px-3 py-2 text-right border border-orange-200/80 whitespace-nowrap tabular-nums"
+                                                            style={hm.tdStyle}
+                                                            title={hm.tooltipText}
+                                                            className="px-3 py-2 text-right border border-orange-200/80 whitespace-nowrap tabular-nums transition-colors"
                                                         >
                                                             {hasVal ? (
                                                                 <div>
-                                                                    <div className="font-semibold text-slate-800">
+                                                                    <div className={`font-semibold ${heatmapEnabled ? hm.primaryClass : 'text-slate-800'}`}>
                                                                         {formatRupiah(cell.avg_upah)}
                                                                     </div>
-                                                                    <div className="text-[10px] text-orange-700/80">
+                                                                    <div className={`text-[10px] ${heatmapEnabled ? hm.subClass : 'text-orange-700/80'}`}>
                                                                         {cell.count} mandor
                                                                     </div>
                                                                 </div>
@@ -2023,20 +2185,34 @@ function TabPendapatanMandor({ data, selectedYears }) {
                                                         </td>
                                                     );
                                                 })}
-                                                <td className="px-4 py-2 text-right border border-orange-200 bg-orange-100/80 whitespace-nowrap tabular-nums">
-                                                    {wkRow.avg_upah !== null ? (
-                                                        <div>
-                                                            <div className="font-bold text-orange-950">
-                                                                {formatRupiah(wkRow.avg_upah)}
-                                                            </div>
-                                                            <div className="text-[10px] text-orange-800/80">
-                                                                {wkRow.count} mandor
-                                                            </div>
-                                                        </div>
-                                                    ) : (
-                                                        <span className="text-slate-300">-</span>
-                                                    )}
-                                                </td>
+                                                {(() => {
+                                                    const hasWkAvg = wkRow.avg_upah !== null && wkRow.count > 0;
+                                                    const hmWk = hasWkAvg
+                                                        ? getHeatmapCellMeta(wkRow.avg_upah, globalHeatmapStats)
+                                                        : { tdStyle: undefined, primaryClass: 'text-orange-950', subClass: 'text-orange-800/80', tooltipText: undefined };
+                                                    return (
+                                                        <td
+                                                            style={hmWk.tdStyle}
+                                                            title={hmWk.tooltipText}
+                                                            className={`px-4 py-2 text-right border border-orange-200 whitespace-nowrap tabular-nums transition-colors ${
+                                                                !heatmapEnabled || !hasWkAvg ? 'bg-orange-100/80' : ''
+                                                            }`}
+                                                        >
+                                                            {wkRow.avg_upah !== null ? (
+                                                                <div>
+                                                                    <div className={`font-bold ${heatmapEnabled && hasWkAvg ? hmWk.primaryClass : 'text-orange-950'}`}>
+                                                                        {formatRupiah(wkRow.avg_upah)}
+                                                                    </div>
+                                                                    <div className={`text-[10px] ${heatmapEnabled && hasWkAvg ? hmWk.subClass : 'text-orange-800/80'}`}>
+                                                                        {wkRow.count} mandor
+                                                                    </div>
+                                                                </div>
+                                                            ) : (
+                                                                <span className="text-slate-300">-</span>
+                                                            )}
+                                                        </td>
+                                                    );
+                                                })()}
                                             </tr>
                                         ))}
                                     </>

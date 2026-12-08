@@ -1,1 +1,0 @@
-import{c as e,m as t,o as n,t as r}from"./jsx-runtime-CBV9EdrK.js";import{t as i}from"./MonitoringAlumniTab-h4w2iQOI.js";var a=t(e(),1),o=n(),s=r(),c=()=>(0,s.jsx)(i,{}),l=document.getElementById(`monitoring-alumni-root`);l&&(0,o.createRoot)(l).render((0,s.jsx)(a.StrictMode,{children:(0,s.jsx)(c,{})}));
