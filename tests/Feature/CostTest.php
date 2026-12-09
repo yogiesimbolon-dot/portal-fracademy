@@ -377,4 +377,26 @@ class CostTest extends TestCase
             'description' => 'Menambahkan data Cost (INTERNET KANTOR - November - 2026)',
         ]);
     }
+
+    public function test_opening_empty_month_on_cost_page_does_not_create_ghost_rows()
+    {
+        // Ensure month 9 exists as a template, but month 11 and 12 have no data anywhere
+        Cost::create([
+            'tahun' => 2026,
+            'bulan' => 9,
+            'GL_ACCOUNT' => '135.80.00005',
+            'jenis_cost' => 'BIAYA PERJALANAN DINAS',
+            'account_name' => '1. Alokasi Bus',
+            'budget' => 3619434,
+            'realisasi' => 4719956.58,
+            'budget_tahunan' => 43433211.46,
+        ]);
+
+        \Illuminate\Support\Facades\Cache::flush();
+
+        $this->get('/administrasi/cost?year=2026&month=11')->assertStatus(200);
+        $this->get('/administrasi/cost?year=2026&month=12')->assertStatus(200);
+
+        $this->assertSame(0, Cost::where('tahun', 2026)->whereIn('bulan', [11, 12])->count());
+    }
 }

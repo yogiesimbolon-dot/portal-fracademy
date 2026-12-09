@@ -211,4 +211,34 @@ class BiayaRekruitTest extends TestCase
             'total_biaya' => 31846,
         ]);
     }
+
+    public function test_can_import_windows1252_csv_with_nbsp_and_short_slash_dates()
+    {
+        // Simulate raw Windows-1252 byte 0xA0 (NBSP) and Excel dd/mm/yy + dd-Mon-yy dates
+        $csvContent = "tanggal;nama;jenis_biaya_rekruit;pic_rekruiter;total_biaya;\n"
+            ."31/05/26;049/HRD/TC-PSG/IV/2026 : REALISASI LPJ AN JOSEFHINE E DINAS REKRUT (Tiket Travel MAT II\xA0 2026 An Luthfi Ujung Batu - Pekanbaru);Ticket Traine (Tiket Pesawat, Tiket Bus, Tiket Travel);;150.000,00;\n"
+            ."30-Jun-26;066/HRD/TC-PSG/V/2026 : RS PRIMA - TAGIHAN BY MCU CALKAR MAT II 2026 (1 ORANG);Biaya MCU Trainee;;300.000,00;\n";
+
+        $file = UploadedFile::fake()->createWithContent('biaya_rekruit_win1252.csv', $csvContent);
+
+        $response = $this->post('/administrasi/biaya-rekruit/import', [
+            'csv_file' => $file,
+            'import_mode' => 'append',
+        ]);
+
+        $response->assertSessionHas('success');
+
+        $this->assertDatabaseHas('biaya_rekruit', [
+            'tanggal' => '2026-05-31',
+            'tahun' => 2026,
+            'nama' => '049/HRD/TC-PSG/IV/2026 : REALISASI LPJ AN JOSEFHINE E DINAS REKRUT (Tiket Travel MAT II  2026 An Luthfi Ujung Batu - Pekanbaru)',
+            'total_biaya' => 150000,
+        ]);
+
+        $this->assertDatabaseHas('biaya_rekruit', [
+            'tanggal' => '2026-06-30',
+            'tahun' => 2026,
+            'total_biaya' => 300000,
+        ]);
+    }
 }

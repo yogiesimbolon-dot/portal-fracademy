@@ -324,11 +324,44 @@ class BiayaRekruitController extends Controller
             $tahun = (int) date('Y');
 
             if (! empty($rawDate)) {
-                try {
-                    $parsed = Carbon::parse($rawDate);
+                $parsed = null;
+                $formatPatterns = [
+                    '/^\d{4}-\d{1,2}-\d{1,2}$/' => '!Y-m-d',
+                    '/^\d{4}\/\d{1,2}\/\d{1,2}$/' => '!Y/m/d',
+                    '/^\d{1,2}\/\d{1,2}\/\d{4}$/' => '!d/m/Y',
+                    '/^\d{1,2}\/\d{1,2}\/\d{2}$/' => '!d/m/y',
+                    '/^\d{1,2}-\d{1,2}-\d{4}$/' => '!d-m-Y',
+                    '/^\d{1,2}-\d{1,2}-\d{2}$/' => '!d-m-y',
+                    '/^\d{1,2}-[A-Za-z]{3}-\d{4}$/' => '!d-M-Y',
+                    '/^\d{1,2}-[A-Za-z]{3}-\d{2}$/' => '!d-M-y',
+                ];
+
+                foreach ($formatPatterns as $regex => $fmt) {
+                    if (preg_match($regex, $rawDate)) {
+                        try {
+                            $candidate = Carbon::createFromFormat($fmt, $rawDate);
+                            if ($candidate !== false) {
+                                $parsed = $candidate;
+                                break;
+                            }
+                        } catch (\Throwable $e) {
+                            // Try fallback
+                        }
+                    }
+                }
+
+                if (! $parsed) {
+                    try {
+                        $parsed = Carbon::parse($rawDate);
+                    } catch (\Exception $e) {
+                        $parsed = null;
+                    }
+                }
+
+                if ($parsed) {
                     $tanggal = $parsed->format('Y-m-d');
                     $tahun = $parsed->year;
-                } catch (\Exception $e) {
+                } else {
                     $tanggal = date('Y-m-d');
                 }
             } else {

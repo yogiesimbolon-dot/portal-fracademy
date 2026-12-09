@@ -278,15 +278,11 @@ class CostController extends Controller
         $allActiveMonths = array_values(array_unique(array_filter(array_merge($activeCostMonths, $monthsInVra, $monthsInCapex, $monthsInRekruit))));
         sort($allActiveMonths);
         if (empty($allActiveMonths)) {
-            $allActiveMonths = [6, 7, 8];
+            return $stats;
         }
 
-        // If a specific month is requested, ensure all active months are kept in sync
+        // Only sync months that actually have data in Cost, VRA, Capex Realisasi, or Biaya Rekruit
         $monthsToSync = $allActiveMonths;
-        if ($month !== null && ! in_array($month, $monthsToSync, true)) {
-            $monthsToSync[] = $month;
-            sort($monthsToSync);
-        }
 
         $standardMap = [
             'Bus' => '1. Alokasi Bus',

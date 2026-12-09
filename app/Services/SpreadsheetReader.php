@@ -48,7 +48,7 @@ class SpreadsheetReader
         }
 
         // Strip UTF-8 / UTF-16 BOM
-        $firstLine = preg_replace('/^[\xEF\xBB\xBF\xFE\xFF\xFF\xFE]+/u', '', $firstLine);
+        $firstLine = preg_replace('/^(?:\xEF\xBB\xBF|\xFE\xFF|\xFF\xFE)/', '', $firstLine);
 
         // Detect delimiter
         $delimiters = [',', ';', "\t", '|'];
@@ -63,21 +63,42 @@ class SpreadsheetReader
         }
 
         $rows = [];
-        $firstRow = str_getcsv($firstLine, $bestDelim, '"', '\\');
+        $firstRow = array_map([self::class, 'normalizeCsvCell'], str_getcsv($firstLine, $bestDelim, '"', '\\'));
         if (! empty(array_filter($firstRow, fn ($v) => trim((string) $v) !== ''))) {
             $rows[] = $firstRow;
         }
 
         while (($data = fgetcsv($handle, 0, $bestDelim, '"', '\\')) !== false) {
-            if ($data === [null] || empty(array_filter($data, fn ($v) => trim((string) $v) !== ''))) {
+            if ($data === [null]) {
                 continue;
             }
-            $rows[] = $data;
+            $normalized = array_map([self::class, 'normalizeCsvCell'], $data);
+            if (empty(array_filter($normalized, fn ($v) => trim((string) $v) !== ''))) {
+                continue;
+            }
+            $rows[] = $normalized;
         }
 
         fclose($handle);
 
         return $rows;
+    }
+
+    /**
+     * Ensure CSV cell text is valid UTF-8 (convert Windows-1252/Latin-1 exports from Excel)
+     * and normalize non-breaking spaces to regular spaces.
+     */
+    protected static function normalizeCsvCell(?string $value): string
+    {
+        if ($value === null || $value === '') {
+            return '';
+        }
+
+        if (! mb_check_encoding($value, 'UTF-8')) {
+            $value = mb_convert_encoding($value, 'UTF-8', 'Windows-1252');
+        }
+
+        return str_replace("\xC2\xA0", ' ', $value);
     }
 
     /**
