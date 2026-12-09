@@ -7,9 +7,34 @@ use Illuminate\Support\Str;
 
 trait LogsActivity
 {
+    /** @var array<class-string, bool> */
+    protected static array $activityLoggingDisabled = [];
+
+    public static function withoutActivityLogging(callable $callback): mixed
+    {
+        $class = static::class;
+        $previous = static::$activityLoggingDisabled[$class] ?? false;
+        static::$activityLoggingDisabled[$class] = true;
+
+        try {
+            return $callback();
+        } finally {
+            static::$activityLoggingDisabled[$class] = $previous;
+        }
+    }
+
+    protected static function isActivityLoggingDisabled(): bool
+    {
+        return static::$activityLoggingDisabled[static::class] ?? false;
+    }
+
     public static function bootLogsActivity(): void
     {
         static::created(function ($model) {
+            if (static::isActivityLoggingDisabled()) {
+                return;
+            }
+
             $module = static::getActivityModuleName();
             $label = static::getActivityModelLabel($model);
 
@@ -24,6 +49,10 @@ trait LogsActivity
         });
 
         static::updated(function ($model) {
+            if (static::isActivityLoggingDisabled()) {
+                return;
+            }
+
             $changes = $model->getChanges();
             $ignored = static::getIgnoredActivityAttributes();
 
@@ -59,6 +88,10 @@ trait LogsActivity
         });
 
         static::deleted(function ($model) {
+            if (static::isActivityLoggingDisabled()) {
+                return;
+            }
+
             $module = static::getActivityModuleName();
             $label = static::getActivityModelLabel($model);
 

@@ -323,7 +323,8 @@ class CostController extends Controller
             return $row;
         };
 
-        DB::transaction(function () use ($year, $monthsToSync, $standardMap, $capexMap, $getTemplate, &$stats) {
+        Cost::withoutEvents(function () use ($year, $monthsToSync, $standardMap, $capexMap, $getTemplate, &$stats) {
+            DB::transaction(function () use ($year, $monthsToSync, $standardMap, $capexMap, $getTemplate, &$stats) {
             // Remove orphan null-bulan rows for these aggregated accounts to avoid duplication
             Cost::where('tahun', $year)->whereNull('bulan')->where(function ($q) {
                 $q->where('account_name', 'like', '1. Alokasi%')
@@ -530,8 +531,9 @@ class CostController extends Controller
                 ->whereNotIn('account_name', $standardVraAccounts)
                 ->delete();
 
-            $stats['vra'] = $totalVraCount;
-            $stats['rekruit'] = $totalRekruitSum;
+                $stats['vra'] = $totalVraCount;
+                $stats['rekruit'] = $totalRekruitSum;
+            });
         });
 
         return $stats;

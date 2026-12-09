@@ -1327,7 +1327,7 @@
             <div>
                 <h3 class="text-base font-bold text-slate-900">Hapus Semua Data Talent?</h3>
                 <p class="text-xs text-slate-500 mt-1">
-                    Tindakan ini akan mengosongkan seluruh data Profil Talent di sistem. Tindakan ini tidak dapat dibatalkan.
+                    Tindakan ini akan mengosongkan seluruh data Profil Talent beserta Monitoring Talent di sistem. Tindakan ini tidak dapat dibatalkan.
                 </p>
             </div>
             <form action="{{ route('administrasi.profil-talent.destroyAll') }}" method="POST" class="flex items-center justify-center gap-2 pt-2">

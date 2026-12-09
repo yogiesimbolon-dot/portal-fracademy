@@ -2,12 +2,11 @@
 
 namespace App\Models\Talent;
 
-use App\Models\Monitoring\MonitoringTalent;
 use App\Services\RegionHelper;
+use App\Services\TalentSyncService;
 use App\Traits\LogsActivity;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 
 class ProfilTalent extends Model
@@ -114,30 +113,21 @@ class ProfilTalent extends Model
             }
         });
 
-        // Two-way sync: Update status in Monitoring Talent when status_ojt is updated
+        // Two-way sync: Sync create/update to Monitoring Talent by employee_id (NIK)
+        static::created(function ($talent) {
+            if (static::$isSyncUpdating) {
+                return;
+            }
+
+            TalentSyncService::syncFromProfil($talent);
+        });
+
         static::updated(function ($talent) {
             if (static::$isSyncUpdating) {
                 return;
             }
 
-            if ($talent->wasChanged('status_ojt')) {
-                $nik = trim((string) $talent->employee_id);
-                $newStatus = $talent->status_ojt;
-                if (!empty($nik) && $newStatus !== null) {
-                    try {
-                        MonitoringTalent::$isSyncUpdating = true;
-                        MonitoringTalent::where('employee_id', $nik)->get()->each(function ($mt) use ($newStatus) {
-                            $mt->update(['status' => $newStatus]);
-                        });
-
-                        // Clear monitoring talent dashboard cache so KPI metrics update
-                        Cache::put('dreal_cache_version', time());
-                        Cache::put('dashboard_cache_version', time());
-                    } finally {
-                        MonitoringTalent::$isSyncUpdating = false;
-                    }
-                }
-            }
+            TalentSyncService::syncFromProfil($talent);
         });
 
         // Two-way sync: Delete corresponding record in Monitoring Talent by employee_id (NIK)
@@ -146,21 +136,7 @@ class ProfilTalent extends Model
                 return;
             }
 
-            $nik = trim((string) $talent->employee_id);
-            if (!empty($nik)) {
-                try {
-                    MonitoringTalent::$isSyncDeleting = true;
-                    MonitoringTalent::where('employee_id', $nik)->get()->each(function ($mt) {
-                        $mt->delete();
-                    });
-
-                    // Clear monitoring talent dashboard cache
-                    Cache::put('dreal_cache_version', time());
-                    Cache::put('dashboard_cache_version', time());
-                } finally {
-                    MonitoringTalent::$isSyncDeleting = false;
-                }
-            }
+            TalentSyncService::deletePartnerForProfil($talent);
         });
     }
 

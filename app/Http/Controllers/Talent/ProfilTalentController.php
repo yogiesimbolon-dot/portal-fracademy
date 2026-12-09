@@ -7,6 +7,7 @@ use App\Models\ActivityLog;
 use App\Models\Talent\ProfilTalent;
 use App\Services\ExcelExporter;
 use App\Services\SpreadsheetReader;
+use App\Services\TalentSyncService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -182,22 +183,22 @@ class ProfilTalentController extends Controller
     }
 
     /**
-     * Delete all talents.
+     * Delete all talents (synced with Monitoring Talent).
      */
     public function deleteAll()
     {
-        $count = ProfilTalent::count();
-        ProfilTalent::truncate();
+        $counts = TalentSyncService::deleteAll();
+        $count = $counts['profil_count'];
 
         ActivityLog::log(
             action: 'Hapus Semua',
             module: 'Profil Talent',
-            description: "Menghapus seluruh {$count} data Profil Talent.",
-            properties: ['count' => $count]
+            description: "Menghapus seluruh {$count} data Profil Talent beserta sinkronisasi Monitoring Talent ({$counts['monitoring_count']} data).",
+            properties: ['count' => $count, 'monitoring_count' => $counts['monitoring_count']]
         );
 
         return redirect()->route('administrasi.profil-talent.index')
-            ->with('success', "Seluruh data ({$count} talent) berhasil dihapus.");
+            ->with('success', "Seluruh data ({$count} talent) berhasil dihapus dan disinkronkan dengan Monitoring Talent.");
     }
 
     /**
@@ -554,53 +555,61 @@ class ProfilTalentController extends Controller
         $months = ['januari', 'februari', 'maret', 'april', 'mei', 'juni', 'juli', 'agustus', 'september', 'oktober', 'november', 'desember'];
 
         DB::transaction(function () use ($rows, $headerMap, $months, &$imported) {
-            foreach ($rows as $row) {
-                // Skip empty row
-                if (empty(array_filter($row, fn ($c) => trim((string) $c) !== ''))) {
-                    continue;
-                }
-
-                $get = function ($patterns) use ($row, $headerMap) {
-                    if (!is_array($patterns)) {
-                        $patterns = [$patterns];
+            ProfilTalent::withoutActivityLogging(function () use ($rows, $headerMap, $months, &$imported) {
+                foreach ($rows as $row) {
+                    // Skip empty row
+                    if (empty(array_filter($row, fn ($c) => trim((string) $c) !== ''))) {
+                        continue;
                     }
-                    foreach ($patterns as $p) {
-                        $norm = strtolower(trim(preg_replace('/[^a-zA-Z0-9]/', '', (string) $p)));
-                        if (isset($headerMap[$norm])) {
-                            $val = $row[$headerMap[$norm]] ?? null;
-                            if ($val !== null) {
-                                return trim((string) $val);
+
+                    $get = function ($patterns) use ($row, $headerMap) {
+                        if (!is_array($patterns)) {
+                            $patterns = [$patterns];
+                        }
+                        foreach ($patterns as $p) {
+                            $norm = strtolower(trim(preg_replace('/[^a-zA-Z0-9]/', '', (string) $p)));
+                            if (isset($headerMap[$norm])) {
+                                $val = $row[$headerMap[$norm]] ?? null;
+                                if ($val !== null) {
+                                    return trim((string) $val);
+                                }
                             }
                         }
-                    }
-                    return null;
-                };
-
-                $parsePercent = function ($patterns) use ($get) {
-                    $raw = $get($patterns);
-                    if ($raw === null || $raw === '') {
                         return null;
-                    }
-                    $clean = trim(str_replace(['%', ' '], '', (string) $raw));
-                    if (is_numeric($clean)) {
-                        $num = (float) $clean;
-                        if ($num > 0 && $num <= 1.0) {
-                            $num = round($num * 100, 2);
+                    };
+
+                    $parsePercent = function ($patterns) use ($get) {
+                        $raw = $get($patterns);
+                        if ($raw === null || $raw === '') {
+                            return null;
                         }
-                        return $num;
+                        $clean = trim(str_replace(['%', ' '], '', (string) $raw));
+                        if (is_numeric($clean)) {
+                            $num = (float) $clean;
+                            if ($num > 0 && $num <= 1.0) {
+                                $num = round($num * 100, 2);
+                            }
+                            return $num;
+                        }
+                        return null;
+                    };
+
+                    $nama = $get(['Nama', 'Nama Talent', 'Employee Name']);
+                    $empId = $get(['Employee ID', 'NIK', 'ID']);
+                    if (empty($nama) || strcasecmp($nama, 'Nama') === 0 || strcasecmp($nama, 'Employee Name') === 0) {
+                        continue;
                     }
-                    return null;
-                };
+                    if ($empId !== null && strcasecmp($empId, 'Employee ID') === 0) {
+                        continue;
+                    }
 
-                $nama = $get(['Nama', 'Nama Talent', 'Employee Name']);
-                if (empty($nama)) {
-                    continue;
-                }
+                    $rawNo = $get(['No']);
+                    $hasNumericNo = is_numeric($rawNo);
 
-                $data = [
-                    'no' => is_numeric($get(['No'])) ? (int) $get(['No']) : ($imported + 1),
-                    'employee_id' => $get(['Employee ID', 'NIK', 'ID']),
-                    'nama' => $nama,
+                    $data = [
+                        'no' => $hasNumericNo ? (int) $rawNo : ($imported + 1),
+                        'employee_id' => $empId ?: null,
+                        'nama' => $nama,
                     'profilling' => $get(['Profilling', 'Profiling', 'Aspek Kepribadian']),
                     'umur' => $get(['Umur', 'Usia']),
                     'alumni' => $get(['Alumni', 'Pendidikan', 'Universitas']),
@@ -669,15 +678,24 @@ class ProfilTalentController extends Controller
                     $data["dev_suggestion_{$m}"] = $this->normalizeNumberedList($suggestion);
                 }
 
-                // Update if employee_id exists, otherwise create
-                if (!empty($data['employee_id'])) {
-                    ProfilTalent::updateOrCreate(['employee_id' => $data['employee_id']], $data);
-                } else {
-                    ProfilTalent::create($data);
-                }
+                    // Update if employee_id exists, otherwise create
+                    if (!empty($data['employee_id'])) {
+                        $existing = ProfilTalent::where('employee_id', $data['employee_id'])->first();
+                        if ($existing) {
+                            if (!$hasNumericNo) {
+                                $data['no'] = $existing->no;
+                            }
+                            $existing->update($data);
+                        } else {
+                            ProfilTalent::create($data);
+                        }
+                    } else {
+                        ProfilTalent::create($data);
+                    }
 
-                $imported++;
-            }
+                    $imported++;
+                }
+            });
         });
 
         ActivityLog::log(

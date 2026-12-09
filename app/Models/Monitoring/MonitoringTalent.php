@@ -2,12 +2,11 @@
 
 namespace App\Models\Monitoring;
 
-use App\Models\Talent\ProfilTalent;
 use App\Services\RegionHelper;
+use App\Services\TalentSyncService;
 use App\Traits\LogsActivity;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Cache;
 
 class MonitoringTalent extends Model
 {
@@ -40,51 +39,43 @@ class MonitoringTalent extends Model
         'kategori',
     ];
 
+    public function getActivityLabel(): string
+    {
+        return $this->employee_name ?: "ID: {$this->getKey()}";
+    }
+
     protected static function booted()
     {
-        // Two-way sync: Sync status (status penugasan) changes to Profil Talent (status_ojt)
-        static::updated(function ($talent) {
+        // Two-way sync: Sync create/update to Profil Talent by employee_id (NIK)
+        static::created(function ($talent) {
+            TalentSyncService::clearMonitoringDashboardCache();
+
             if (static::$isSyncUpdating) {
                 return;
             }
 
-            if ($talent->wasChanged('status')) {
-                $nik = trim((string) $talent->employee_id);
-                $newStatus = $talent->status;
-                if (!empty($nik) && $newStatus !== null) {
-                    try {
-                        ProfilTalent::$isSyncUpdating = true;
-                        ProfilTalent::where('employee_id', $nik)->get()->each(function ($pt) use ($newStatus) {
-                            $pt->update(['status_ojt' => $newStatus]);
-                        });
-                    } finally {
-                        ProfilTalent::$isSyncUpdating = false;
-                    }
-                }
+            TalentSyncService::syncFromMonitoring($talent);
+        });
+
+        static::updated(function ($talent) {
+            TalentSyncService::clearMonitoringDashboardCache();
+
+            if (static::$isSyncUpdating) {
+                return;
             }
+
+            TalentSyncService::syncFromMonitoring($talent);
         });
 
         // Two-way sync: Delete corresponding record in Profil Talent by employee_id (NIK)
         static::deleted(function ($talent) {
-            // Invalidate monitoring dashboard cache whenever a talent is deleted
-            Cache::put('dreal_cache_version', time());
-            Cache::put('dashboard_cache_version', time());
+            TalentSyncService::clearMonitoringDashboardCache();
 
             if (static::$isSyncDeleting) {
                 return;
             }
 
-            $nik = trim((string) $talent->employee_id);
-            if (!empty($nik)) {
-                try {
-                    ProfilTalent::$isSyncDeleting = true;
-                    ProfilTalent::where('employee_id', $nik)->get()->each(function ($pt) {
-                        $pt->delete();
-                    });
-                } finally {
-                    ProfilTalent::$isSyncDeleting = false;
-                }
-            }
+            TalentSyncService::deletePartnerForMonitoring($talent);
         });
     }
 

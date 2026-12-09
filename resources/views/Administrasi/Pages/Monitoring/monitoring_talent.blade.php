@@ -637,7 +637,7 @@
             </div>
             <div>
                 <h2 class="text-base font-bold text-rose-900">Hapus Semua Data Talent?</h2>
-                <p class="text-xs text-rose-600 mt-0.5">Tindakan ini tidak dapat dibatalkan.</p>
+                <p class="text-xs text-rose-600 mt-0.5">Tindakan ini juga mengosongkan data di Profil Talent dan tidak dapat dibatalkan.</p>
             </div>
         </div>
         <div class="p-6 space-y-3">

@@ -42,6 +42,18 @@ class Cost extends Model
         'budget_tahunan' => 'decimal:2',
     ];
 
+    /** Human-readable label for activity logs */
+    public function getActivityLabel(): string
+    {
+        $parts = array_filter([
+            $this->account_name,
+            $this->bulan_nama ?: null,
+            $this->tahun ? (string) $this->tahun : null,
+        ]);
+
+        return ! empty($parts) ? implode(' - ', $parts) : "ID: {$this->getKey()}";
+    }
+
     /** Human-readable month name (Indonesian) */
     public function getBulanNamaAttribute(): string
     {

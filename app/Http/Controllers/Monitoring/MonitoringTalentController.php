@@ -9,6 +9,7 @@ use App\Models\Monitoring\MonitoringTalent;
 use App\Services\ExcelExporter;
 use App\Services\RegionHelper;
 use App\Services\SpreadsheetReader;
+use App\Services\TalentSyncService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -227,22 +228,21 @@ class MonitoringTalentController extends Controller
     }
 
     /**
-     * Delete all talent records.
+     * Delete all talent records (synced with Profil Talent).
      */
     public function destroyAll()
     {
-        $count = MonitoringTalent::count();
-        MonitoringTalent::truncate();
-        $this->clearDashboardCache();
+        $counts = TalentSyncService::deleteAll();
+        $count = $counts['monitoring_count'];
 
         ActivityLog::log(
             'Hapus',
             'Monitoring Talent',
-            "Menghapus semua data monitoring talent ({$count} data)",
-            ['count' => $count]
+            "Menghapus semua data monitoring talent ({$count} data) beserta sinkronisasi Profil Talent ({$counts['profil_count']} data)",
+            ['count' => $count, 'profil_count' => $counts['profil_count']]
         );
 
-        return back()->with('success', "Seluruh data monitoring talent ({$count} data) berhasil dihapus.");
+        return back()->with('success', "Seluruh data monitoring talent ({$count} data) berhasil dihapus dan disinkronkan dengan Profil Talent.");
     }
 
     /**
@@ -308,120 +308,134 @@ class MonitoringTalentController extends Controller
         }
 
         $imported = 0;
-        $insertBatch = [];
+        $inserted = 0;
+        $updated = 0;
 
         DB::beginTransaction();
         try {
-            foreach ($rows as $row) {
-                if (empty(array_filter($row, fn ($v) => trim((string) $v) !== ''))) {
-                    continue;
-                }
-
-                $getVal = function ($key, $fallbackIndex = null) use ($row, $headerMap) {
-                    if (isset($headerMap[$key]) && isset($row[$headerMap[$key]])) {
-                        return trim((string) $row[$headerMap[$key]]);
-                    }
-                    if ($fallbackIndex !== null && isset($row[$fallbackIndex])) {
-                        return trim((string) $row[$fallbackIndex]);
+            MonitoringTalent::withoutActivityLogging(function () use ($rows, $headerMap, &$imported, &$inserted, &$updated) {
+                foreach ($rows as $row) {
+                    if (empty(array_filter($row, fn ($v) => trim((string) $v) !== ''))) {
+                        continue;
                     }
 
-                    return '';
-                };
+                    $getVal = function ($key, $fallbackIndex = null) use ($row, $headerMap) {
+                        if (isset($headerMap[$key]) && isset($row[$headerMap[$key]])) {
+                            return trim((string) $row[$headerMap[$key]]);
+                        }
+                        if ($fallbackIndex !== null && isset($row[$fallbackIndex])) {
+                            return trim((string) $row[$fallbackIndex]);
+                        }
 
-                $empName = $getVal('employee_name', 2);
-                if (empty($empName)) {
-                    continue;
-                }
+                        return '';
+                    };
 
-                $noVal = $getVal('no', 0);
-                $no = (! empty($noVal) && is_numeric($noVal)) ? (int) $noVal : ($imported + 1);
-                $empId = $getVal('employee_id', 1) ?: null;
-                $posisiAsal = $getVal('posisi_asal', 3) ?: null;
-                $talentTo = $getVal('talent_to', 4) ?: null;
-                $unit = $getVal('unit', 5) ?: null;
-                $region = $getVal('region', 6) ?: null;
-                $mentorLap = $getVal('mentor_lapangan', 7) ?: null;
-                $mentorFrlc = $getVal('mentor_frlc', 8) ?: null;
-                $status = $getVal('status', 9) ?: null;
-                $keterangan = $getVal('keterangan', 10) ?: null;
-                $periodeLama = $getVal('periode_penugasan_lama', 11) ?: null;
-                $alasan = $getVal('alasan', 12) ?: null;
-                $periodeBaru = $getVal('periode_penugasan_baru', 13) ?: null;
-                $lokasiBaru = $getVal('lokasi_penugasan_baru', 14) ?: null;
-
-                $kategori = $getVal('kategori', count($row) - 1);
-                if (empty($kategori) || ! str_starts_with(strtoupper($kategori), 'TALENT')) {
-                    $kategori = 'TALENT ESTATE TAHUN 2026';
-                }
-
-                if (strcasecmp((string) $talentTo, 'PC') === 0) {
-                    if (str_contains(strtoupper($kategori), 'MILL') || str_contains($posisiAsal ?? '', 'Mill')) {
-                        $talentTo = 'PC (Production Controller)';
-                    } else {
-                        $talentTo = 'PC (Plantation Controller)';
+                    $empName = $getVal('employee_name', 2);
+                    if (empty($empName) || strcasecmp($empName, 'Employee Name') === 0 || strcasecmp($empName, 'Nama') === 0) {
+                        continue;
                     }
-                }
 
-                $catatanVal = $getVal('catatan_tambahan', 15);
-                if ($catatanVal !== '' && $catatanVal !== '-') {
-                    $catatan = $catatanVal;
-                } else {
-                    $notes = [];
-                    for ($i = 15; $i < count($row) - 1; $i++) {
-                        $val = trim((string) ($row[$i] ?? ''));
-                        if (! empty($val) && $val !== '-') {
-                            $notes[] = $val;
+                    $empId = $getVal('employee_id', 1) ?: null;
+                    if ($empId !== null && strcasecmp($empId, 'Employee ID') === 0) {
+                        continue;
+                    }
+
+                    $noVal = $getVal('no', 0);
+                    $hasNumericNo = ! empty($noVal) && is_numeric($noVal);
+                    $no = $hasNumericNo ? (int) $noVal : ($imported + 1);
+                    $posisiAsal = $getVal('posisi_asal', 3) ?: null;
+                    $talentTo = $getVal('talent_to', 4) ?: null;
+                    $unit = $getVal('unit', 5) ?: null;
+                    $region = $getVal('region', 6) ?: null;
+                    $mentorLap = $getVal('mentor_lapangan', 7) ?: null;
+                    $mentorFrlc = $getVal('mentor_frlc', 8) ?: null;
+                    $status = $getVal('status', 9) ?: null;
+                    $keterangan = $getVal('keterangan', 10) ?: null;
+                    $periodeLama = $getVal('periode_penugasan_lama', 11) ?: null;
+                    $alasan = $getVal('alasan', 12) ?: null;
+                    $periodeBaru = $getVal('periode_penugasan_baru', 13) ?: null;
+                    $lokasiBaru = $getVal('lokasi_penugasan_baru', 14) ?: null;
+
+                    $kategori = $getVal('kategori', count($row) - 1);
+                    if (empty($kategori) || ! str_starts_with(strtoupper($kategori), 'TALENT')) {
+                        $kategori = 'TALENT ESTATE TAHUN 2026';
+                    }
+
+                    if (strcasecmp((string) $talentTo, 'PC') === 0) {
+                        if (str_contains(strtoupper($kategori), 'MILL') || str_contains($posisiAsal ?? '', 'Mill')) {
+                            $talentTo = 'PC (Production Controller)';
+                        } else {
+                            $talentTo = 'PC (Plantation Controller)';
                         }
                     }
-                    $catatan = ! empty($notes) ? implode(' | ', $notes) : null;
+
+                    $catatanVal = $getVal('catatan_tambahan', 15);
+                    if ($catatanVal !== '' && $catatanVal !== '-') {
+                        $catatan = $catatanVal;
+                    } else {
+                        $notes = [];
+                        for ($i = 15; $i < count($row) - 1; $i++) {
+                            $val = trim((string) ($row[$i] ?? ''));
+                            if (! empty($val) && $val !== '-') {
+                                $notes[] = $val;
+                            }
+                        }
+                        $catatan = ! empty($notes) ? implode(' | ', $notes) : null;
+                    }
+
+                    $rowData = [
+                        'no' => $no,
+                        'employee_id' => $empId,
+                        'employee_name' => $empName,
+                        'posisi_asal' => $posisiAsal,
+                        'talent_to' => $talentTo,
+                        'unit' => $unit,
+                        'region' => $region,
+                        'mentor_lapangan' => $mentorLap,
+                        'mentor_frlc' => $mentorFrlc,
+                        'status' => $status,
+                        'keterangan' => $keterangan,
+                        'periode_penugasan_lama' => $periodeLama,
+                        'alasan' => $alasan,
+                        'periode_penugasan_baru' => $periodeBaru,
+                        'lokasi_penugasan_baru' => $lokasiBaru,
+                        'catatan_tambahan' => $catatan,
+                        'kategori' => $kategori,
+                    ];
+
+                    if (! empty($empId)) {
+                        $existing = MonitoringTalent::where('employee_id', $empId)->first();
+                        if ($existing) {
+                            if (! $hasNumericNo) {
+                                $rowData['no'] = $existing->no;
+                            }
+                            $existing->update($rowData);
+                            $updated++;
+                        } else {
+                            MonitoringTalent::create($rowData);
+                            $inserted++;
+                        }
+                    } else {
+                        MonitoringTalent::create($rowData);
+                        $inserted++;
+                    }
+
+                    $imported++;
                 }
-
-                $insertBatch[] = [
-                    'no' => $no,
-                    'employee_id' => $empId,
-                    'employee_name' => $empName,
-                    'posisi_asal' => $posisiAsal,
-                    'talent_to' => $talentTo,
-                    'unit' => $unit,
-                    'region' => $region,
-                    'mentor_lapangan' => $mentorLap,
-                    'mentor_frlc' => $mentorFrlc,
-                    'status' => $status,
-                    'keterangan' => $keterangan,
-                    'periode_penugasan_lama' => $periodeLama,
-                    'alasan' => $alasan,
-                    'periode_penugasan_baru' => $periodeBaru,
-                    'lokasi_penugasan_baru' => $lokasiBaru,
-                    'catatan_tambahan' => $catatan,
-                    'kategori' => $kategori,
-                    'created_at' => now(),
-                    'updated_at' => now(),
-                ];
-
-                $imported++;
-
-                if (count($insertBatch) >= 100) {
-                    MonitoringTalent::insert($insertBatch);
-                    $insertBatch = [];
-                }
-            }
-
-            if (! empty($insertBatch)) {
-                MonitoringTalent::insert($insertBatch);
-            }
+            });
 
             DB::commit();
 
             ActivityLog::log(
                 'Import',
                 'Monitoring Talent',
-                "Mengimport {$imported} data peserta talent dari file ".$file->getClientOriginalName(),
-                ['filename' => $file->getClientOriginalName(), 'count' => $imported]
+                "Mengimport {$imported} data peserta talent dari file ".$file->getClientOriginalName()." ({$inserted} baru, {$updated} diperbarui)",
+                ['filename' => $file->getClientOriginalName(), 'count' => $imported, 'inserted' => $inserted, 'updated' => $updated]
             );
 
             $this->clearDashboardCache();
 
-            return back()->with('success', "{$imported} data peserta talent berhasil diimpor.");
+            return back()->with('success', "{$imported} data peserta talent berhasil diimpor dan disinkronkan ({$inserted} baru, {$updated} diperbarui).");
         } catch (\Exception $e) {
             DB::rollBack();
 
